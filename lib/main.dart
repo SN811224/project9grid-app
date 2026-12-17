@@ -13,7 +13,31 @@ const supabaseKey = 'sb_publishable_vpgCkWsA2k69mh9Z2W__cg_Szbz4Iko';
 const navy = Color(0xFF214D8D);
 const bg = Color(0xFFF3F6FB);
 
-final ValueNotifier<int> prospectsRefreshNotifier = ValueNotifier<int>(0);
+// Reload visited tabs on their next appearance, preserving filters and selection.
+mixin _RefreshTab<T extends StatefulWidget> on State<T> {
+  int get tabIndex;
+  Future<void> load();
+  int revision = 0;
+  void _onTab() {
+    if (mounted && shellIndexNotifier.value == tabIndex) load();
+  }
+  @override
+  void initState() {
+    super.initState();
+    shellIndexNotifier.addListener(_onTab);
+  }
+  @override
+  void dispose() {
+    shellIndexNotifier.removeListener(_onTab);
+    super.dispose();
+  }
+}
+
+Future<void> _checkedUpdate(Repo repo, String table, String id, Map<String,dynamic> data) async {
+  await repo.client.from(table).update(data).eq('id', id)
+      .eq('user_id', repo.uid).select('id').single();
+}
+
 const passwordRecoveryRedirect = 'https://sn811224.github.io/project9grid-app/';
 
 void main() {
@@ -619,7 +643,7 @@ class ShellPage extends StatefulWidget {
 
 class _ShellPageState extends State<ShellPage> {
   late int index;
-
+  final visited = <int>{};
   final pages = const [
     DashboardPage(),
     CustomersPage(),
@@ -632,12 +656,16 @@ class _ShellPageState extends State<ShellPage> {
   void initState() {
     super.initState();
     index = shellIndexNotifier.value;
+    visited.add(index);
     shellIndexNotifier.addListener(_syncIndex);
   }
 
   void _syncIndex() {
     if (!mounted) return;
-    setState(() => index = shellIndexNotifier.value);
+    setState(() {
+      index = shellIndexNotifier.value;
+      visited.add(index);
+    });
   }
 
   @override
@@ -649,7 +677,11 @@ class _ShellPageState extends State<ShellPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(index: index, children: pages),
+      body: IndexedStack(index: index, children: [
+        for (int i = 0; i < pages.length; i++)
+          if (visited.contains(i)) TickerMode(enabled: index == i, child: pages[i])
+          else const SizedBox.shrink(),
+      ]),
       bottomNavigationBar: mainNavigationBar(context, index),
     );
   }
@@ -683,7 +715,9 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, _RefreshTab<DashboardPage> {
+  @override
+  int get tabIndex => 0;
   final repo = Repo();
   Map<String, int> counts = const {
     'customers': 0,
@@ -705,9 +739,22 @@ class _DashboardPageState extends State<DashboardPage>
   }
 
   Future<void> load() async {
-    final newCounts = await repo.counts();
-    final customers = await repo.list('customers');
-    final contacts = await repo.list('contacts');
+    final request = ++revision;
+    try {
+    final data = await Future.wait<List<Map<String, dynamic>>>([
+      repo.list('customers'), repo.list('contacts'),
+      repo.client.from('prospects').select('status').eq('user_id', repo.uid),
+      repo.client.from('recruitments').select('id').eq('user_id', repo.uid),
+    ]);
+    if (!mounted || request != revision) return;
+    final customers = data[0];
+    final contacts = data[1];
+    final newCounts = {
+      'customers': customers.length,
+      'contacts': contacts.length,
+      'prospects': data[2].where((e) => e['status'] != '已轉客戶').length,
+      'recruitments': data[3].length,
+    };
     final now = DateTime.now();
 
     const gridCategories = [
@@ -720,17 +767,10 @@ class _DashboardPageState extends State<DashboardPage>
       '朋友',
       '社團',
     ];
-    var filledSlots = 0;
-    for (final customer in customers) {
-      final customerId = customer['id'].toString();
-      for (final category in gridCategories) {
-        if (contacts.any((e) =>
-            e['customer_id']?.toString() == customerId &&
-            e['category']?.toString() == category)) {
-          filledSlots++;
-        }
-      }
-    }
+    final ids = customers.map((e) => e['id']).toSet();
+    final filledSlots = contacts.where((e) => ids.contains(e['customer_id']) &&
+        gridCategories.contains(e['category'])).map((e) =>
+        (e['customer_id'], e['category'])).toSet().length;
     final completion = customers.isEmpty
         ? 0.0
         : filledSlots / (customers.length * gridCategories.length);
@@ -764,6 +804,11 @@ class _DashboardPageState extends State<DashboardPage>
       gridCompletion = completion.clamp(0.0, 1.0);
       loading = false;
     });
+    } catch (_) {
+      if (!mounted || request != revision) return;
+      setState(() => loading = false);
+      snack(context, '首頁更新失敗，請點右上角重新整理');
+    }
   }
 
   @override
@@ -1049,7 +1094,9 @@ class GridPage extends StatefulWidget {
 }
 
 class _GridPageState extends State<GridPage>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, _RefreshTab<GridPage> {
+  @override
+  int get tabIndex => 2;
   static const categories = [
     '親戚',
     '同學',
@@ -1084,9 +1131,12 @@ class _GridPageState extends State<GridPage>
   }
 
   Future<void> load() async {
-    final c = await repo.list('customers');
-    final p = await repo.list('contacts');
-    if (!mounted) return;
+    final request = ++revision;
+    try {
+    final data = await Future.wait([repo.list('customers'), repo.list('contacts')]);
+    if (!mounted || request != revision) return;
+    final c = data[0];
+    final p = data[1];
     setState(() {
       customers = c;
       contacts = p;
@@ -1095,6 +1145,9 @@ class _GridPageState extends State<GridPage>
         selectedCustomerId = null;
       }
     });
+    } catch (_) {
+      if (mounted && request == revision) snack(context, '九宮格更新失敗，請重新整理');
+    }
   }
 
   int countFor(String category) {
@@ -1345,15 +1398,10 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
   }
 
   Future<void> load() async {
-    final all = await repo.list('contacts');
-    if (!mounted) return;
-    setState(() {
-      rows = all
-          .where((e) =>
-              e['customer_id']?.toString() == widget.customerId &&
-              e['category']?.toString() == widget.category)
-          .toList();
-    });
+    final all = await repo.client.from('contacts').select()
+        .eq('user_id', repo.uid).eq('customer_id', widget.customerId)
+        .eq('category', widget.category).order('created_at', ascending: false);
+    if (mounted) setState(() => rows = all);
   }
 
   Future<void> syncProspect(
@@ -1379,11 +1427,10 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
     if (existing == null) {
       await repo.insert('prospects', prospectValues);
     } else if (existing['status'] != '已轉客戶') {
-      await repo.update('prospects', existing['id'].toString(), prospectValues);
+      await _checkedUpdate(repo, 'prospects', existing['id'].toString(), prospectValues);
     }
 
-    // 九宮格新增或修改推薦後，立即刷新「經營」名單。
-    prospectsRefreshNotifier.value++;
+
   }
 
   Future<void> edit([Map<String, dynamic>? row]) async {
@@ -1398,12 +1445,19 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
     final company = TextEditingController(text: textOf(row?['company']));
     final notes = TextEditingController(text: textOf(row?['notes']));
 
+    bool saving = false;
+    Map<String, dynamic>? persisted = row;
+    bool partial = false;
     final saved = await showModalBottomSheet<bool>(
+      isDismissible: false,
+      enableDrag: false,
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (context) => StatefulBuilder(
-        builder: (context, setSheetState) => Padding(
+        builder: (context, setSheetState) => PopScope(
+          canPop: !saving,
+          child: AbsorbPointer(absorbing: saving, child: Padding(
           padding: EdgeInsets.fromLTRB(
               20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
           child: SingleChildScrollView(
@@ -1423,13 +1477,7 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                     ].any((e) => e.trim().isNotEmpty),
                   )
                 else
-                  const Text(
-                    '編輯推薦人脈',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
+                  addModalHeader(context, '編輯推薦人脈', () => true),
                 const SizedBox(height: 6),
                 Text('推薦客戶：${widget.customerName}',
                     style: const TextStyle(color: Color(0xFF6E788D))),
@@ -1495,7 +1543,7 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                   ),
                 ),
                 FilledButton(
-                    onPressed: () async {
+                  onPressed: saving ? null : () async {
                       if (name.text.trim().isEmpty) {
                         await showFormWarning(context, '姓名為必填欄位。');
                         return;
@@ -1510,90 +1558,58 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                             context, '生日格式不正確。請輸入民國年，例如 81-12-24 或 081-12-24。');
                         return;
                       }
-                      if (context.mounted) Navigator.pop(context, true);
-                    },
-                    child: const Text('儲存')),
+                  setSheetState(() => saving = true);
+                  try {
+                    final values = <String, dynamic>{
+                      'customer_id': widget.customerId,
+                      'name': name.text.trim(),
+                      'category': widget.category,
+                      'status': status ?? '未聯絡',
+                      'phone': blank(phone.text),
+                      'birthday': normalizeBirthdayInput(birthday.text),
+                      'occupation': blank(occupation.text),
+                      'company': blank(company.text),
+                      'notes': blank(notes.text),
+                    };
+                    final previous = persisted;
+                    if (previous == null) {
+                      persisted = await repo.insertReturning('contacts', values);
+                    } else {
+                      await _checkedUpdate(repo, 'contacts', previous['id'].toString(), values);
+                      persisted = {...previous, ...values};
+                    }
+                    partial = true;
+                    await syncProspect(persisted!['id'].toString(), values);
+                  } catch (_) {
+                    if (!context.mounted) return;
+                    setSheetState(() => saving = false);
+                    await showFormWarning(context, partial
+                        ? '九宮格已儲存，經營同步失敗。請在這裡再按一次儲存。'
+                        : '無法確認儲存結果，請檢查連線及欄位。若是新增，請先確認名單。');
+                    return;
+                  }
+                  if (context.mounted) Navigator.pop(context, true);
+                },
+                child: Text(saving ? '儲存中…' : '儲存')),
               ],
             ),
           ),
         ),
       ),
+        )),
+
     );
-
-    if (saved != true) return;
-    if (name.text.trim().isEmpty) {
-      await showFormWarning(context, '姓名為必填欄位。');
-      return;
-    }
-    if (!isValidPhoneInput(phone.text)) {
-      await showFormWarning(context, '手機格式不正確，請重新輸入。');
-      return;
-    }
-    final normalizedBirthday = normalizeBirthdayInput(birthday.text);
-    if (normalizedBirthday == '__INVALID__') {
-      await showFormWarning(context, '生日格式不正確。請輸入民國年，例如 81-12-24 或 081-12-24。');
-      return;
-    }
-    final values = {
-      'customer_id': widget.customerId,
-      'name': name.text.trim(),
-      'category': widget.category,
-      'status': status ?? '未聯絡',
-      'phone': blank(phone.text),
-      'birthday': normalizedBirthday,
-      'occupation': blank(occupation.text),
-      'company': blank(company.text),
-      'notes': blank(notes.text),
-    };
-
-    Map<String, dynamic>? savedContact;
+    if ((saved != true && !partial) || !mounted) return;
     try {
-      if (row == null) {
-        final contact = await repo.insertReturning('contacts', values);
-        savedContact = contact;
-        await syncProspect(contact['id'].toString(), values);
-
-        if (mounted) {
-          setState(() {
-            rows = [
-              ...rows,
-              contact,
-            ];
-          });
-        }
-      } else {
-        await repo.update('contacts', row['id'].toString(), values);
-        savedContact = {
-          ...row,
-          ...values,
-          'id': row['id'],
-        };
-        await syncProspect(row['id'].toString(), values);
-
-        if (mounted) {
-          setState(() {
-            rows = rows
-                .map((e) => e['id'].toString() == row['id'].toString()
-                    ? {...e, ...values}
-                    : e)
-                .toList();
-          });
-        }
-      }
-
       await load();
-
-      if (!mounted) return;
-      snack(context, '目前狀態已更新為「${status ?? '未聯絡'}」');
-
-      final alreadyConverted = savedContact['converted_customer_id'] != null;
-      if ((status ?? '未聯絡') == '已成交' && !alreadyConverted) {
-        await convertToCustomer(savedContact);
-      }
-    } catch (e) {
-      if (mounted) {
-        snack(context, '狀態更新失敗：$e');
-      }
+    } catch (_) {
+      if (mounted) snack(context, '請重新整理名單');
+    }
+    if (!mounted || saved != true) return;
+    final contact = persisted!;
+    snack(context, '已儲存，目前狀態為「${status ?? '未聯絡'}」');
+    if (status == '已成交' && contact['converted_customer_id'] == null) {
+      await convertToCustomer(contact);
     }
   }
 
@@ -1764,11 +1780,12 @@ class ProspectsPage extends StatefulWidget {
 }
 
 class _ProspectsPageState extends State<ProspectsPage>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, _RefreshTab<ProspectsPage> {
+  @override
+  int get tabIndex => 3;
   final repo = Repo();
   final search = TextEditingController();
   List<Map<String, dynamic>> rows = [];
-  List<Map<String, dynamic>> progressLogs = [];
   @override
   bool get wantKeepAlive => true;
   @override
@@ -1777,34 +1794,41 @@ class _ProspectsPageState extends State<ProspectsPage>
     load();
   }
 
+  Map<String, DateTime> latest = {};
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   Future<void> load() async {
-    final next = await repo.list('prospects');
-    final logs = await repo.list('engagement_logs');
-    if (mounted) {
+    final request = ++revision;
+    try {
+      final data = await Future.wait([repo.list('prospects'), repo.list('engagement_logs')]);
+      if (!mounted || request != revision) return;
+      final dates = <String, DateTime>{};
+      for (final e in data[1]) {
+        final id = e['prospect_id'].toString();
+        final d = parseAnyDate(e['engaged_on'] ?? e['engaged_at']);
+        if (d != null && (dates[id] == null || d.isAfter(dates[id]!))) dates[id] = d;
+      }
       setState(() {
-        rows = next;
-        progressLogs = logs;
+        rows = data[0];
+        latest = dates;
       });
+    } catch (_) {
+      if (mounted && request == revision) snack(context, '名單更新失敗，請重新整理');
     }
   }
 
-  DateTime? lastProgressFor(Map<String, dynamic> row) {
-    final id = row['id'].toString();
-    final dates = progressLogs
-        .where((e) => e['prospect_id']?.toString() == id)
-        .map((e) => parseAnyDate(e['engaged_on'] ?? e['engaged_at']))
-        .whereType<DateTime>()
-        .toList()
-      ..sort((a, b) => b.compareTo(a));
-    if (dates.isNotEmpty) return dates.first;
-    return parseAnyDate(row['created_at']);
-  }
+  DateTime? lastProgressFor(Map<String, dynamic> row) =>
+      latest[row['id'].toString()] ?? parseAnyDate(row['created_at']);
 
   Future<void> edit([Map<String, dynamic>? row]) async {
     final name = TextEditingController(text: textOf(row?['name']));
     final phone = TextEditingController(text: textOf(row?['phone']));
     final lineId = TextEditingController(text: textOf(row?['line_id']));
-    final birthday = TextEditingController(text: textOf(row?['birthday']));
+    final birthday = TextEditingController(text: formatRocBirthday(row?['birthday']));
     final occupation = TextEditingController(text: textOf(row?['occupation']));
     final company = TextEditingController(text: textOf(row?['company']));
     final family = TextEditingController(text: textOf(row?['family_status']));
@@ -1840,11 +1864,19 @@ class _ProspectsPageState extends State<ProspectsPage>
     if (!sourceOptions.contains(sourceType)) {
       sourceType = '其他';
     }
+    bool saving = false;
+    Map<String, dynamic>? persisted = row;
+    bool partial = false;
     final saved = await showModalBottomSheet<bool>(
+      isDismissible: false,
+      enableDrag: false,
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (context) => Padding(
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheetState) => PopScope(
+          canPop: !saving,
+          child: AbsorbPointer(absorbing: saving, child: Padding(
         padding: EdgeInsets.fromLTRB(
             20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
         child: SingleChildScrollView(
@@ -1865,9 +1897,8 @@ class _ProspectsPageState extends State<ProspectsPage>
               ].any((e) => e.trim().isNotEmpty),
             )
           else
-            const Text('編輯經營名單',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 18),
+            addModalHeader(context, '編輯經營名單', () => true),
+                const SizedBox(height: 18),
           field(name, '姓名 *'),
           field(phone, '手機'),
           field(lineId, 'LINE ID'),
@@ -1885,7 +1916,7 @@ class _ProspectsPageState extends State<ProspectsPage>
                 .map((e) => DropdownMenuItem(value: e, child: Text(e)))
                 .toList(),
             onChanged: (value) {
-              if (value != null) sourceType = value;
+              if (value != null) setSheetState(() => sourceType = value);
             },
           ),
           const SizedBox(height: 12),
@@ -1954,7 +1985,7 @@ class _ProspectsPageState extends State<ProspectsPage>
           const SizedBox(height: 12),
           field(notes, '備註', maxLines: 4),
           FilledButton(
-              onPressed: () async {
+                  onPressed: saving ? null : () async {
                 if (name.text.trim().isEmpty) {
                   await showFormWarning(context, '姓名為必填欄位。');
                   return;
@@ -1971,72 +2002,64 @@ class _ProspectsPageState extends State<ProspectsPage>
                   );
                   return;
                 }
-                Navigator.pop(context, true);
-              },
-              child: const Text('儲存')),
+                  setSheetState(() => saving = true);
+                  try {
+                    final values = <String, dynamic>{
+                      'name': name.text.trim(),
+                      'phone': blank(phone.text),
+                      'line_id': blank(lineId.text),
+                      'birthday': normalizeBirthdayInput(birthday.text),
+                      'occupation': blank(occupation.text),
+                      'company': blank(company.text),
+                      'family_status': blank(family.text),
+                      'source_category': sourceType,
+                      'referred_by_name':
+                          sourceType == '自行新增' ? '自行新增' : blank(referredBy.text),
+                      'priority': priority,
+                      'notes': blank(notes.text),
+                      'status': status,
+                    };
+                    final previous = persisted;
+                    if (previous == null) {
+                      persisted = await repo.insertReturning('prospects', values);
+                    } else {
+                      await _checkedUpdate(repo, 'prospects', previous['id'].toString(), values);
+
+                      final contactId = textOf(previous['source_contact_id']);
+                      if (contactId.isNotEmpty) {
+                        final partialRetry = partial;
+                        partial = true;
+                        await _checkedUpdate(repo, 'contacts', contactId, {
+                          for (final field in ['name','phone','birthday','occupation','company','notes','status'])
+                            if (previous[field] != values[field] || field == 'status' || partialRetry)
+                              field: values[field],
+                        });
+                      }
+                    }
+                  } catch (_) {
+                    if (!context.mounted) return;
+                    setSheetState(() => saving = false);
+                    await showFormWarning(context, partial
+                        ? '經營已儲存，九宮格同步失敗。請在這裡再按一次儲存。'
+                        : '無法確認儲存結果，請檢查連線及欄位。若是新增，請先確認名單。');
+                    return;
+                  }
+                  if (context.mounted) Navigator.pop(context, true);
+                },
+                child: Text(saving ? '儲存中…' : '儲存')),
         ])),
       ),
+        )),
+      ),
     );
-    if (saved != true) return;
-    if (name.text.trim().isEmpty) {
-      await showFormWarning(context, '姓名為必填欄位。');
-      return;
-    }
-    if (!isValidPhoneInput(phone.text)) {
-      await showFormWarning(context, '手機格式不正確，請重新輸入。');
-      return;
-    }
-    final normalizedBirthday = normalizeBirthdayInput(birthday.text);
-    if (normalizedBirthday == '__INVALID__') {
-      await showFormWarning(
-        context,
-        '生日格式不正確。請輸入民國年，例如 81-12-24 或 081-12-24；也可輸入西元 1981-12-24。',
-      );
-      return;
-    }
-    final values = {
-      'name': name.text.trim(),
-      'phone': blank(phone.text),
-      'line_id': blank(lineId.text),
-      'birthday': normalizedBirthday,
-      'occupation': blank(occupation.text),
-      'company': blank(company.text),
-      'family_status': blank(family.text),
-      'source_category': sourceType,
-      'referred_by_name':
-          sourceType == '自行新增' ? '自行新增' : blank(referredBy.text),
-      'priority': priority,
-      'notes': blank(notes.text),
-      'status': status,
-    };
+    if ((saved != true && !partial) || !mounted) return;
     try {
-      if (row == null) {
-        await repo.insert('prospects', values);
-      } else {
-        await repo.update('prospects', row['id'].toString(), values);
-
-        // 經營名單狀態同步回九宮格原始人脈
-        final sourceContactId = textOf(row['source_contact_id']);
-        if (sourceContactId.isNotEmpty) {
-          await repo.update(
-            'contacts',
-            sourceContactId,
-            {
-              'status': status,
-            },
-          );
-        }
-      }
       await load();
-    } catch (e) {
-      if (context.mounted) {
-        await showFormWarning(
-          context,
-          '儲存失敗：$e',
-        );
-      }
-      return;
+    } catch (_) {
+      if (mounted) snack(context, '請重新整理名單');
     }
+    if (!mounted || saved != true) return;
+    snack(context, '經營名單已更新');
   }
 
   @override
@@ -2488,7 +2511,8 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
     // 經營歷程顯示排序：最新新增永遠在最上面
     filtered.sort((a, b) {
       DateTime recordTime(Map<String, dynamic> e) {
-        return parseAnyDate(e['engaged_at']) ??
+        return DateTime.tryParse(textOf(e['created_at'])) ??
+            parseAnyDate(e['engaged_at']) ??
             parseAnyDate(e['engaged_on']) ??
             parseAnyDate(e['created_at']) ??
             DateTime.fromMillisecondsSinceEpoch(0);
@@ -2632,7 +2656,6 @@ class _RecruitmentPageState extends State<RecruitmentPage>
   final repo = Repo();
   final search = TextEditingController();
   List<Map<String, dynamic>> rows = [];
-  List<Map<String, dynamic>> progressLogs = [];
   @override
   bool get wantKeepAlive => true;
   @override
@@ -2641,32 +2664,36 @@ class _RecruitmentPageState extends State<RecruitmentPage>
     load();
   }
 
+  int revision = 0;
+  Map<String, DateTime> latest = {};
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   Future<void> load() async {
+    final request = ++revision;
     try {
-      final next = await repo.list('recruitments');
-      final logs = await repo.list('recruitment_logs');
-      if (mounted) {
-        setState(() {
-          rows = next;
-          progressLogs = logs;
-        });
+      final data = await Future.wait([repo.list('recruitments'), repo.list('recruitment_logs')]);
+      if (!mounted || request != revision) return;
+      final dates = <String, DateTime>{};
+      for (final e in data[1]) {
+        final id = e['recruitment_id'].toString();
+        final d = parseAnyDate(e['recruited_on']);
+        if (d != null && (dates[id] == null || d.isAfter(dates[id]!))) dates[id] = d;
       }
-    } catch (e) {
-      if (mounted) snack(context, '請先執行 005_customer_list_v6_4_migration.sql');
+      setState(() {
+        rows = data[0];
+        latest = dates;
+      });
+    } catch (_) {
+      if (mounted && request == revision) snack(context, '名單更新失敗，請重新整理');
     }
   }
 
-  DateTime? lastProgressFor(Map<String, dynamic> row) {
-    final id = row['id'].toString();
-    final dates = progressLogs
-        .where((e) => e['recruitment_id']?.toString() == id)
-        .map((e) => parseAnyDate(e['recruited_on']))
-        .whereType<DateTime>()
-        .toList()
-      ..sort((a, b) => b.compareTo(a));
-    if (dates.isNotEmpty) return dates.first;
-    return parseAnyDate(row['created_at']);
-  }
+  DateTime? lastProgressFor(Map<String, dynamic> row) =>
+      latest[row['id'].toString()] ?? parseAnyDate(row['created_at']);
 
   Future<void> edit([Map<String, dynamic>? row]) async {
     final name = TextEditingController(text: textOf(row?['name']));
