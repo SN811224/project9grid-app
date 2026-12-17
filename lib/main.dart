@@ -118,7 +118,7 @@ String? normalizeBirthdayInput(String raw) {
   int westernYear;
   if (yearText.length == 4 && year >= 1911) {
     westernYear = year;
-  } else if (yearText.length == 2 || yearText.length == 3) {
+  } else if (yearText.length <= 3 && year > 0) {
     westernYear = year + 1911;
   } else {
     return '__INVALID__';
@@ -1407,6 +1407,7 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
   Future<void> syncProspect(
     String contactId,
     Map<String, dynamic> values,
+    Set<String> changed,
   ) async {
     final existing = await repo.prospectBySourceContact(contactId);
     final prospectValues = {
@@ -1427,7 +1428,11 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
     if (existing == null) {
       await repo.insert('prospects', prospectValues);
     } else if (existing['status'] != '已轉客戶') {
-      await _checkedUpdate(repo, 'prospects', existing['id'].toString(), prospectValues);
+      if (changed.isNotEmpty) {
+        await _checkedUpdate(repo, 'prospects', existing['id'].toString(), {
+          for (final key in changed) key: prospectValues[key],
+        });
+      }
     }
 
 
@@ -1448,6 +1453,7 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
     bool saving = false;
     Map<String, dynamic>? persisted = row;
     bool partial = false;
+    final changed = <String>{};
     final saved = await showModalBottomSheet<bool>(
       isDismissible: false,
       enableDrag: false,
@@ -1544,6 +1550,7 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                 ),
                 FilledButton(
                   onPressed: saving ? null : () async {
+                    if (saving) return;
                       if (name.text.trim().isEmpty) {
                         await showFormWarning(context, '姓名為必填欄位。');
                         return;
@@ -1572,6 +1579,9 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                       'notes': blank(notes.text),
                     };
                     final previous = persisted;
+                    for (final key in ['name','phone','birthday','occupation','company','notes','status']) {
+                      if (previous == null || previous[key] != values[key]) changed.add(key);
+                    }
                     if (previous == null) {
                       persisted = await repo.insertReturning('contacts', values);
                     } else {
@@ -1579,7 +1589,7 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                       persisted = {...previous, ...values};
                     }
                     partial = true;
-                    await syncProspect(persisted!['id'].toString(), values);
+                    await syncProspect(persisted!['id'].toString(), values, changed);
                   } catch (_) {
                     if (!context.mounted) return;
                     setSheetState(() => saving = false);
@@ -1867,6 +1877,7 @@ class _ProspectsPageState extends State<ProspectsPage>
     bool saving = false;
     Map<String, dynamic>? persisted = row;
     bool partial = false;
+    final changed = <String>{};
     final saved = await showModalBottomSheet<bool>(
       isDismissible: false,
       enableDrag: false,
@@ -1986,6 +1997,7 @@ class _ProspectsPageState extends State<ProspectsPage>
           field(notes, '備註', maxLines: 4),
           FilledButton(
                   onPressed: saving ? null : () async {
+                    if (saving) return;
                 if (name.text.trim().isEmpty) {
                   await showFormWarning(context, '姓名為必填欄位。');
                   return;
@@ -2020,19 +2032,19 @@ class _ProspectsPageState extends State<ProspectsPage>
                       'status': status,
                     };
                     final previous = persisted;
+                    for (final key in ['name','phone','birthday','occupation','company','notes','status']) {
+                      if (previous == null || previous[key] != values[key]) changed.add(key);
+                    }
                     if (previous == null) {
                       persisted = await repo.insertReturning('prospects', values);
                     } else {
                       await _checkedUpdate(repo, 'prospects', previous['id'].toString(), values);
 
                       final contactId = textOf(previous['source_contact_id']);
-                      if (contactId.isNotEmpty) {
-                        final partialRetry = partial;
+                      if (contactId.isNotEmpty && changed.isNotEmpty) {
                         partial = true;
                         await _checkedUpdate(repo, 'contacts', contactId, {
-                          for (final field in ['name','phone','birthday','occupation','company','notes','status'])
-                            if (previous[field] != values[field] || field == 'status' || partialRetry)
-                              field: values[field],
+                          for (final key in changed) key: values[key],
                         });
                       }
                     }
@@ -2327,126 +2339,95 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
     if (mounted) setState(() => logs = x);
   }
 
-  Future<void> addLog() async {
-    final when = TextEditingController(
-        text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
-    final status = TextEditingController();
-    final content = TextEditingController();
+  Future<void> addLog() => _writeLog(null);
+
+  Future<void> editLog(Map<String, dynamic> row) => _writeLog(row);
+
+  Future<void> _writeLog(Map<String, dynamic>? row) async {
+    final initialDate = row == null
+        ? DateFormat('yyyy-MM-dd').format(DateTime.now())
+        : formatDateOnly(row['engaged_on'] ?? row['engaged_at']);
+    final when = TextEditingController(text: initialDate);
+    final status = TextEditingController(text: textOf(row?['status_note']));
+    final content = TextEditingController(text: textOf(row?['content']));
+    bool saving = false;
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      isDismissible: false,
+      enableDrag: false,
       useSafeArea: true,
-      builder: (context) => Padding(
-        padding: EdgeInsets.fromLTRB(
-            20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
-        child: SingleChildScrollView(
-            child: Column(children: [
-          addModalHeader(
-            context,
-            '新增經營紀錄',
-            () =>
-                status.text.trim().isNotEmpty || content.text.trim().isNotEmpty,
-          ),
-          const SizedBox(height: 18),
-          field(when, '經營日期（YYYY-MM-DD）'),
-          field(status, '目前經營狀況'),
-          field(content, '經營備註 / 內容 *', maxLines: 5),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('儲存本次紀錄')),
-        ])),
+      builder: (context) => StatefulBuilder(
+        builder: (context, redraw) {
+          Future<void> submit() async {
+            if (saving) return;
+            final date = parseFormDate(when.text);
+            if (date == null) {
+              await showFormWarning(context, '請輸入有效的西元日期，例如 2026-12-18。');
+              return;
+            }
+            if (content.text.trim().isEmpty) {
+              await showFormWarning(context, '請輸入經營內容。');
+              return;
+            }
+            redraw(() => saving = true);
+            try {
+              final now = DateTime.now();
+              final values = <String, dynamic>{
+                'engaged_on': DateFormat('yyyy-MM-dd').format(date),
+                if (row == null || when.text != initialDate)
+                  'engaged_at': DateTime(date.year, date.month, date.day,
+                      now.hour, now.minute, now.second).toUtc().toIso8601String(),
+                'status_note': blank(status.text),
+                'content': content.text.trim(),
+              };
+              if (row == null) {
+                await repo.insert('engagement_logs', {...values, 'prospect_id': prospectId});
+              } else {
+                await _checkedUpdate(repo, 'engagement_logs', row['id'].toString(), values);
+              }
+            } catch (_) {
+              if (!context.mounted) return;
+              redraw(() => saving = false);
+              await showFormWarning(context, '無法確認儲存結果，請檢查網路連線。');
+              return;
+            }
+            if (context.mounted) Navigator.pop(context, true);
+          }
+
+          return PopScope(
+            canPop: !saving,
+            child: AbsorbPointer(
+              absorbing: saving,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(20, 20, 20,
+                    MediaQuery.of(context).viewInsets.bottom + 24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  addModalHeader(context, row == null ? '新增經營紀錄' : '修改經營紀錄',
+                    () => when.text != initialDate ||
+                        status.text != textOf(row?['status_note']) ||
+                        content.text != textOf(row?['content'])),
+                  const SizedBox(height: 18),
+                  field(when, '經營日期（YYYY-MM-DD）'),
+                  field(status, '目前經營狀況'),
+                  field(content, '經營備註 / 內容 *', maxLines: 5),
+                  FilledButton(
+                    onPressed: saving ? null : submit,
+                    child: Text(saving ? '儲存中…' : row == null ? '儲存本次紀錄' : '儲存修改'),
+                  ),
+                ]),
+              ),
+            ),
+          );
+        },
       ),
     );
-    if (saved != true || content.text.trim().isEmpty) return;
-    final date = parseFormDate(when.text) ?? DateTime.now();
+    if (!mounted || saved != true) return;
     try {
-      await repo.insert('engagement_logs', {
-        'prospect_id': prospectId,
-        'engaged_on': DateFormat('yyyy-MM-dd').format(date),
-        'engaged_at': DateTime(
-          date.year,
-          date.month,
-          date.day,
-          DateTime.now().hour,
-          DateTime.now().minute,
-          DateTime.now().second,
-          DateTime.now().millisecond,
-        ).toIso8601String(),
-        'status_note': blank(status.text),
-        'content': content.text.trim(),
-      });
       await load();
-      if (mounted) snack(context, '經營紀錄已新增');
-    } catch (e) {
-      if (mounted) snack(context, '經營紀錄儲存失敗：$e');
-    }
-  }
-
-  Future<void> editLog(Map<String, dynamic> row) async {
-    final when = TextEditingController(
-        text: formatDateOnly(row['engaged_on'] ?? row['engaged_at']));
-    final status = TextEditingController(text: textOf(row['status_note']));
-    final content = TextEditingController(text: textOf(row['content']));
-
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => Padding(
-        padding: EdgeInsets.fromLTRB(
-            20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text('修改經營紀錄',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 18),
-            field(when, '經營日期（YYYY-MM-DD）'),
-            field(status, '目前經營狀況'),
-            field(content, '經營備註 / 內容 *', maxLines: 5),
-            FilledButton.icon(
-                onPressed: () {
-                  if (content.text.trim().isEmpty) {
-                    snack(context, '請輸入經營內容');
-                    return;
-                  }
-                  if (parseFormDate(when.text) == null) {
-                    snack(context,
-                        '日期格式請輸入 YYYY-MM-DD 或 YYYY/MM/DD 或 YYYY/MM/DD');
-                    return;
-                  }
-                  Navigator.pop(context, true);
-                },
-                icon: const Icon(Icons.save_outlined),
-                label: const Text('儲存修改')),
-          ]),
-        ),
-      ),
-    );
-
-    if (saved != true) return;
-    if (content.text.trim().isEmpty) {
-      if (mounted) snack(context, '請輸入經營內容');
-      return;
-    }
-    final date = parseFormDate(when.text);
-    if (date == null) {
-      if (mounted)
-        snack(context, '日期格式請輸入 YYYY-MM-DD 或 YYYY/MM/DD 或 YYYY/MM/DD');
-      return;
-    }
-
-    try {
-      await repo.update('engagement_logs', row['id'].toString(), {
-        'engaged_on': DateFormat('yyyy-MM-dd').format(date),
-        'engaged_at':
-            DateTime(date.year, date.month, date.day).toIso8601String(),
-        'status_note': blank(status.text),
-        'content': content.text.trim(),
-      });
-      await load();
-      if (mounted) snack(context, '經營紀錄已修改');
-    } catch (e) {
-      if (mounted) snack(context, '經營紀錄修改失敗：$e');
+      if (mounted) snack(context, row == null ? '經營紀錄已新增' : '經營紀錄已修改');
+    } catch (_) {
+      if (mounted) snack(context, '已儲存，請重新開啟名單查看');
     }
   }
 
@@ -3926,7 +3907,15 @@ DateTime? parseFormDate(String raw) {
 
   final normalized = value.replaceAll('/', '-').replaceAll('.', '-');
 
-  return DateTime.tryParse(normalized);
+  final parts = normalized.split('-');
+  if (parts.length != 3 || parts.first.length != 4) return null;
+  final year = int.tryParse(parts[0]);
+  final month = int.tryParse(parts[1]);
+  final day = int.tryParse(parts[2]);
+  if (year == null || month == null || day == null ||
+      year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  final date = DateTime(year, month, day);
+  return date.day == day ? date : null;
 }
 
 String formatDateOnly(dynamic raw) {
