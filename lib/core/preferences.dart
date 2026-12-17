@@ -27,7 +27,7 @@ class Preferences {
   static String tier(double annual,double single) {
     final v = values;
     for (int i=3;i>0;i--) {
-      if (annual >= v[5+i] || single > v[8+i]) return tierNames[i];
+      if (annual >= v[5+i] || single >= v[8+i]) return tierNames[i];
     }
     return tierNames.first;
   }
@@ -126,9 +126,9 @@ class _SettingsPageState extends State<SettingsPage> {
           Text('綠 0–${read(i)} 天',style:const TextStyle(color:teal)),
           Text('黃 ${read(i)+1}–${read(i+1)} 天',style:const TextStyle(color:Color(0xFF996000))),
           Text('紅 ${read(i+1)+1} 天起',style:const TextStyle(color:Color(0xFFB83B40)))])])),
-      const OceanPanel(child:Text('家庭送禮級距  /  新台幣元\n年繳達到門檻即升級，躉繳須超過門檻。兩者取較高級別，未達金級歸銀級。',style:TextStyle(height:1.65))),
+      const OceanPanel(child:Text('家庭送禮級距  /  新台幣元\n年繳、躉繳達門檻即升級（含當額）。兩者取較高級別，未達金級歸銀級。',style:TextStyle(height:1.65))),
       const SizedBox(height:12),
       for(int i=0;i<3;i++)group(tierNames[i+1],Row(children:[
-        Expanded(child:entry(6+i,'年繳達')),const SizedBox(width:10),Expanded(child:entry(9+i,'躉繳超過'))])),
+        Expanded(child:entry(6+i,'年繳達')),const SizedBox(width:10),Expanded(child:entry(9+i,'躉繳達'))])),
     ])));
 }

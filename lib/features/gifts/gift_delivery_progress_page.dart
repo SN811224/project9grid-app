@@ -23,6 +23,10 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
 
   String query='';
   bool pendingOnly=false;
+  String phase='全部';
+  static const colors=<String,Color>{
+    '未聯絡':Color(0xFFAD303B),'經營中':Color(0xFF15589B),'待成交':Color(0xFF935000),
+  };
   bool loading = true;
   String? error;
 
@@ -172,6 +176,7 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
         : (person['status']?.toString() ?? '經營中');
 
     if (label.isEmpty) return const SizedBox.shrink();
+    final color=colors[label]??ink;
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -179,12 +184,12 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
         vertical: 6,
       ),
       decoration: BoxDecoration(
-        color: const Color(0xFFE4EBFF),
+        color: color.withValues(alpha:.11),
         borderRadius: BorderRadius.circular(18),
       ),
       child: Text(
         label,
-        style: const TextStyle(
+        style: TextStyle(color:color,
           fontWeight: FontWeight.w700,
         ),
       ),
@@ -193,7 +198,7 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
 
   @override
   Widget build(BuildContext context) {
-    final visible=people.where((p)=>(!pendingOnly || !delivered(p['person_id'].toString())) &&
+    final visible=people.where((p)=>(isCustomer || phase=='全部' || p['status']==phase) && (!pendingOnly || !delivered(p['person_id'].toString())) &&
         p['name'].toString().toLowerCase().contains(query)).toList();
     final total = people.length;
     final done = deliveredCount;
@@ -233,6 +238,16 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
             const SizedBox(height:14),
             TextField(decoration:const InputDecoration(hintText:'搜尋姓名',prefixIcon:Icon(Icons.search)),
               onChanged:(v)=>setState(()=>query=v.trim().toLowerCase())),
+            if(!isCustomer)Padding(padding:const EdgeInsets.only(top:10),child:Wrap(spacing:6,runSpacing:4,children:[
+              for(final key in ['全部',...colors.keys])ChoiceChip(
+                showCheckmark:false,
+                selected:phase==key,selectedColor:colors[key]??ink,
+                backgroundColor:(colors[key]??ink).withValues(alpha:.09),
+                label:Text('$key ${key=='全部'?people.length:people.where((p)=>p['status']==key).length}'),
+                labelStyle:TextStyle(color:phase==key?Colors.white:colors[key]??ink,fontWeight:FontWeight.w700),
+                onSelected:(_)=>setState(()=>phase=key),
+              )
+            ])),
             Row(children:[Expanded(child:Text('共 ${visible.length} 人')),FilterChip(label:const Text('只看待送'),selected:pendingOnly,onSelected:(v)=>setState(()=>pendingOnly=v))]),
             if (loading)
               const Padding(

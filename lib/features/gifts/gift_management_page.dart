@@ -585,6 +585,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
             const SizedBox(height:12),
             Text('待送 ${families.length-sent} 戶  ·  共 ${families.fold<int>(0,(n,f)=>n+f.giftQuantity)} 份'),
           ])),
+          if(families.any((f)=>f.pendingRate))const Text('部分家庭有待確認附約費率，分級暫沿用該附約上次儲存值。'),
           if(error!=null)TextButton(onPressed:load,child:const Text('進度讀取失敗，點此重試')),
           const SizedBox(height:12),
           giftEntryCard(icon:Icons.people_alt_rounded,title:'客戶送禮',subtitle:'分級、查詢家庭與勾選送禮進度',onTap:()async{
@@ -594,7 +595,6 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
           giftEntryCard(icon:Icons.handshake_rounded,title:'經營送禮',subtitle:'查看經營名單及待送人員',onTap:(){
             Navigator.push(context,MaterialPageRoute(builder:(_)=>const GiftDeliveryProgressPage(personType:'prospect',title:'經營送禮進度')));
           }),
-          giftEntryCard(icon:Icons.family_restroom_rounded,title:'家庭管理',subtitle:'新增家庭、編輯成員及主要收禮人',onTap:showFamilyManagement),
           const SizedBox(height:16),
           Row(children:[const Expanded(child:Text('家庭級距',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800,color:ink))),
             TextButton.icon(onPressed:()async{
@@ -603,7 +603,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
             },icon:const Icon(Icons.tune),label:const Text('設定'))]),
           for(int i=3;i>=0;i--)Card(child:ListTile(
             title:Text(tierNames[i],style:const TextStyle(fontWeight:FontWeight.w800)),
-            subtitle:Text(i==0?'未達金級': '年繳達 ${currency.format(Preferences.values[5+i])} 元\n躉繳超過 ${currency.format(Preferences.values[8+i])} 元'),
+            subtitle:Text(i==0?'未達金級': '年繳達 ${currency.format(Preferences.values[5+i])} 元\n躉繳達 ${currency.format(Preferences.values[8+i])} 元'),
             trailing:Text('${families.where((f)=>f.tierName==tierNames[i]).length} 戶',style:const TextStyle(fontWeight:FontWeight.bold,color:teal)),
             onTap:()async{
               await Navigator.push(context,MaterialPageRoute(builder:(_)=>CustomerGiftPage(initialTier:tierNames[i])));

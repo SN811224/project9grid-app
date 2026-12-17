@@ -253,7 +253,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
           children: [
             Expanded(
               child: Text(
-                family.familyName,
+                family.familyName+(family.pendingRate?' · 費率待確認':''),
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
@@ -533,7 +533,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                   children: [
                     Expanded(
                       child: Text(
-                        family.familyName,
+                        family.familyName+(family.pendingRate?' · 費率待確認':''),
                         style: const TextStyle(
                           fontSize: 19,
                           fontWeight: FontWeight.w900,

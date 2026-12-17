@@ -7,6 +7,7 @@ class FamilyGiftSummary {
     required this.familyId,
     required this.familyName,
     required this.tierName,
+    this.pendingRate=false,
     required this.annualPremium,
     required this.lumpSumTotal,
     required this.memberCount,
@@ -20,6 +21,7 @@ class FamilyGiftSummary {
   final String familyId;
   final String familyName;
   final String tierName;
+  final bool pendingRate;
   final double annualPremium;
   final double lumpSumTotal;
 
@@ -248,7 +250,7 @@ class GiftRepository {
     final data=await Future.wait<List<Map<String,dynamic>>>([
       client.from('families').select('*,family_members(customer_id)').eq('user_id',uid).order('created_at'),
       client.from('customers').select('id,name').eq('user_id',uid),
-      client.from('policies').select('id,customer_id,insurer,policy_status,payment_frequency,payment_method,premium_amount,annual_premium,currency_code,exchange_rate,annual_premium_twd,lump_sum_twd,policy_riders(policy_id,payment_frequency,premium_amount,annual_premium,annual_premium_twd,lump_sum_twd)').eq('user_id',uid),
+      client.from('policies').select('id,customer_id,insurer,policy_status,payment_frequency,payment_method,premium_amount,annual_premium,currency_code,exchange_rate,annual_premium_twd,lump_sum_twd,policy_riders(policy_id,coverage_amount,pricing_spec,payment_frequency,premium_amount,annual_premium,annual_premium_twd,lump_sum_twd)').eq('user_id',uid),
     ]);
     final families=data[0];
     final customers={for(final c in data[1]) c['id'].toString():c['name']?.toString()??'未命名'};
@@ -274,6 +276,7 @@ class GiftRepository {
         FamilyGiftSummary(
           familyId: familyId,
           familyName: family['family_name']?.toString() ?? '未命名家庭',
+          pendingRate:policies.expand((p)=>(p['policy_riders'] as List).cast<Map<String,dynamic>>()).any(needsRate),
           tierName: Preferences.tier(annualPremium, lumpSumTotal),
           annualPremium: annualPremium,
           lumpSumTotal: lumpSumTotal,

@@ -775,6 +775,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
             OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text('有效保單  ·  安聯人壽',style:const TextStyle(color:Colors.white70)),
               const SizedBox(height:8),
+              if(policyRiders.any(needsRate))const Text('部分附約費率待確認，暫用上次儲存值'),
               Text('年繳  ${formatPremiumTwd(syncedAnnualPremiumTwd)}',style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
               Text('躉繳  ${formatPremiumTwd(syncedLumpSumTwd)}',style:const TextStyle(fontSize:17)),
             ])),

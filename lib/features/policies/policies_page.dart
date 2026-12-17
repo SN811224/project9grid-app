@@ -1,3 +1,4 @@
+import 'rider_pricing.dart';
 import '../../core/money.dart';
 import '../../core/preferences.dart';
 import 'package:flutter/material.dart';
@@ -189,6 +190,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         'maturity': TextEditingController(text: textOf(r['maturity_date'])),
         'notes': TextEditingController(text: textOf(r['notes'])),
       });
+      initPricing(riderForms.last,r['pricing_spec'] as Map?,effective.text);
     }
 
     String? policyId=row?['id']?.toString();
@@ -205,12 +207,24 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
       final riders=<Map<String,dynamic>>[];
       for(final r in riderForms){
         String v(String key)=>(r[key] as TextEditingController).text.trim();
-        final ra=moneyInput(v('premium'));
+        double? ra=moneyInput(v('premium'));
+        Map<String,dynamic>? spec;
+        if(r['auto']==true){
+          try{spec=makeSpec(r,currencyCode);}
+          on FormatException catch(e){warn("附約 ${riders.length+1} · ${e.message}");return;}
+          final result=quoteRider(spec,numOf(v('coverage')));
+          ra=result.price;
+          if(ra==null){warn("附約 ${riders.length+1} · ${result.label}");return;}
+          if(taiwanToday().isBefore(rateDate(spec['start'])!)){
+            warn('尚未生效的附約，請先用手動方式記錄保費');return;
+          }
+        }
         if(v('name').isEmpty || ra==null || (v('coverage').isNotEmpty && moneyInput(v('coverage'))==null)){
           warn('請檢查每筆附約的名稱、保費和保額。免繳保費請填 0');return;
         }
         riders.add({
           if(r['id']!=null)'id':r['id'],
+          'pricing_spec':spec,
           'name':v('name'),'coverage_amount':numOf(v('coverage')),
           'payment_frequency':r['frequency'],
           ...premiumValues(ra,r['frequency'] as String,currencyCode,rate),
@@ -385,7 +399,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             style: TextStyle(
                                 fontSize: 20, fontWeight: FontWeight.w900))),
                     FilledButton.icon(
-                        onPressed: () => setSheet(() => riderForms.add({
+                        onPressed: () => setSheet(() {riderForms.add({
                               'name': TextEditingController(),
                               'coverage': TextEditingController(),
                               'frequency': '年繳',
@@ -393,7 +407,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                               'paymentTerm': TextEditingController(),
                               'maturity': TextEditingController(),
                               'notes': TextEditingController(),
-                            })),
+                            });initPricing(riderForms.last,null,effective.text);}),
                         icon: const Icon(Icons.add),
                         label: const Text('新增附約')),
                   ]),
@@ -405,6 +419,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     final r = riderForms[i];
                     final rf = r['frequency'] as String;
                     return Card(
+                      key:ObjectKey(r),
                       margin: const EdgeInsets.only(bottom: 12),
                       child: Padding(
                           padding: const EdgeInsets.all(14),
@@ -419,9 +434,12 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                       setSheet(() => riderForms.removeAt(i)),
                                   icon: const Icon(Icons.delete_outline)),
                             ]),
+                            TextButton.icon(onPressed:()=>chooseRider(context,r,setSheet),icon:const Icon(Icons.search),
+                              label:const Text('選擇安聯附約')),
                             field(r['name'] as TextEditingController, '附約名稱 *'),
+                            Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:()=>unitsDialog(context,r),icon:const Icon(Icons.calculate_outlined),label:const Text('單位數 × 每單位保額'))),
                             field(
-                                r['coverage'] as TextEditingController, '附約保額',
+                                r['coverage'] as TextEditingController, '附約保額／份數',
                                 keyboardType: const TextInputType.numberWithOptions(decimal:true)),
                             DropdownButtonFormField<String>(
                                 initialValue: rf,
@@ -437,9 +455,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                     setSheet(() => r['frequency'] = v);
                                 }),
                             const SizedBox(height: 12),
-                            field(r['premium'] as TextEditingController,
-                                premiumLabel(r['frequency'] as String),
-                                keyboardType: const TextInputType.numberWithOptions(decimal:true)),
+                            PricingFields(row:r,currency:currencyCode,redraw:setSheet),
                             field(r['paymentTerm'] as TextEditingController,
                                 '附約繳費年期 / 說明'),
                             field(r['maturity'] as TextEditingController,
@@ -477,6 +493,8 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     itemBuilder: (context, index) {
                       if(index==0)return OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
                         const Text('安聯人壽  ·  有效主附約合計'),
+                        if(rows.expand((r)=>attached(r)).any(needsRate))const Text('部分附約缺本期費率，暫用上次儲存值'),
+                        if(rows.expand((r)=>attached(r)).any((r)=>r['pricing_spec']!=null))const Text('含按已輸入費率試算的附約，請以繳費通知為準'),
                         const SizedBox(height:8),
                         Text('年繳  NTD ${moneyText(sum.$1)}',style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
                         Text('躉繳  NTD ${moneyText(sum.$2)}',style:const TextStyle(fontSize:17)),
@@ -484,6 +502,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                       final row=rows[index-1];
                       final f=frequencyOf(row),code=textOf(row['currency_code']).isEmpty?'TWD':textOf(row['currency_code']);
                       final riderCount=attached(row).length;
+                      final subtotal=totals([row],attached(row));
                             return Card(
                                 child: ListTile(
                                     onTap: () => edit(row),
@@ -495,13 +514,16 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                             fontWeight: FontWeight.w900)),
                                     subtitle: Text([
                                       textOf(row['insurer']),
+                                      '主約保額  $code ${moneyText(numOf(row['coverage_amount']))}',
                                       '${premiumLabel(f)}  $code ${moneyText(amountOf(row))}',
                                       if(code!='TWD')'匯率 ${row['exchange_rate']}  ·  主約${f=='躉繳'?'躉繳':'年繳'} NTD ${moneyText(twdOf(row))}',
                                       textOf(row['policy_status']),
                                       textOf(row['maturity_date']).isEmpty
                                           ? ''
                                           : '主約滿期 ${textOf(row['maturity_date'])}',
-                                      '附約 $riderCount 個${row['riders_continue_after_maturity'] == true ? '・主約滿期後仍需繳費' : ''}'
+                                      '附約 $riderCount 個${row['riders_continue_after_maturity'] == true ? '・主約滿期後仍需繳費' : ''}',
+                                      for(final r in attached(row))riderLine(r,code),
+                                      if(riderCount>0)'有效主附約合計（NTD）\n年繳 ${moneyText(subtotal.$1)}  ·  躉繳 ${moneyText(subtotal.$2)}',
                                     ].where((e) => e.isNotEmpty).join('\n')),
                                     trailing: PopupMenuButton<String>(
                                         onSelected: (v) async {
