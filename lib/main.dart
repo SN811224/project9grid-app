@@ -1,3 +1,4 @@
+import 'features/referrals/referral_tree_page.dart' as tree;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -10,8 +11,9 @@ import 'core/navigation/shell_navigation.dart';
 const supabaseUrl = 'https://vgmtonkdgikpfnlkskqm.supabase.co';
 const supabaseKey = 'sb_publishable_vpgCkWsA2k69mh9Z2W__cg_Szbz4Iko';
 
-const navy = Color(0xFF214D8D);
-const bg = Color(0xFFF3F6FB);
+const navy = Color(0xFF153D60);
+const jade = Color(0xFF00786D);
+const bg = Color(0xFFF2F6F8);
 
 // Reload visited tabs on their next appearance, preserving filters and selection.
 mixin _RefreshTab<T extends StatefulWidget> on State<T> {
@@ -213,6 +215,16 @@ ThemeData appTheme() {
   return ThemeData(
     useMaterial3: true,
     scaffoldBackgroundColor: bg,
+    navigationBarTheme: const NavigationBarThemeData(
+      backgroundColor: Colors.white, indicatorColor: Color(0xFFCCF2E9),
+      surfaceTintColor: Colors.transparent, elevation: 0,
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true, fillColor: Colors.white,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFFD8E2EA))),
+    ),
     colorScheme: ColorScheme.fromSeed(seedColor: navy),
     appBarTheme: const AppBarTheme(
       backgroundColor: bg,
@@ -707,6 +719,27 @@ NavigationBar mainNavigationBar(BuildContext context, int currentIndex) {
   );
 }
 
+// Recommendations made before a sale stay in prospects. Resolve their
+// current grid owner without copying or rewriting historical records.
+List<Map<String,dynamic>> _gridEntries(List<Map<String,dynamic>> customers,
+    List<Map<String,dynamic>> contacts, List<Map<String,dynamic>> prospects) {
+  final converted = <String,String>{
+    for (final p in prospects)
+      if (p['converted_customer_id'] != null) p['id'].toString(): p['converted_customer_id'].toString(),
+    for (final c in customers)
+      if (c['source_prospect_id'] != null) c['source_prospect_id'].toString(): c['id'].toString(),
+  };
+  final linked = {for (final c in contacts) c['id']};
+  return [
+    ...contacts,
+    for (final p in prospects)
+      if (p['referred_by_prospect_id'] != null && !linked.contains(p['source_contact_id']))
+        {...p, '_prospect': true, 'category': p['source_category'],
+          'customer_id': converted[p['referred_by_prospect_id']],
+          'status': p['status'] == '已轉客戶' ? '已成交' : p['status']},
+  ];
+}
+
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
 
@@ -743,12 +776,12 @@ class _DashboardPageState extends State<DashboardPage>
     try {
     final data = await Future.wait<List<Map<String, dynamic>>>([
       repo.list('customers'), repo.list('contacts'),
-      repo.client.from('prospects').select('status').eq('user_id', repo.uid),
+      repo.client.from('prospects').select('id,name,birthday,status,source_contact_id,source_category,referred_by_prospect_id,converted_customer_id').eq('user_id', repo.uid),
       repo.client.from('recruitments').select('id').eq('user_id', repo.uid),
     ]);
     if (!mounted || request != revision) return;
     final customers = data[0];
-    final contacts = data[1];
+    final contacts = _gridEntries(customers, data[1], data[2]);
     final newCounts = {
       'customers': customers.length,
       'contacts': contacts.length,
@@ -776,10 +809,30 @@ class _DashboardPageState extends State<DashboardPage>
         : filledSlots / (customers.length * gridCategories.length);
 
     // 壽星區間：本月全部 + 下個月 1～5 日；同時納入成交客戶與九宮格人脈。
-    final birthdayPool = <Map<String, dynamic>>[
-      ...customers.map((e) => {...e, '_birthday_source': '客戶'}),
-      ...contacts.map((e) => {...e, '_birthday_source': '九宮格'}),
-    ];
+    final birthdayPool = <Map<String,dynamic>>[];
+    final known = <String>{};
+    final customerIds = <String>{};
+    final contactIds = <String>{};
+    final prospectIds = <String>{};
+    for (final group in [customers, contacts]) {
+      final primary = identical(group, customers);
+      for (final row in group) {
+        final date = DateTime.tryParse(textOf(row['birthday']));
+        if (date == null) continue;
+        final name = textOf(row['name']).replaceAll(RegExp(r'\s+'), '').toLowerCase();
+        final id = textOf(row['id']);
+        if (primary) {
+          customerIds.add(id);
+          if (row['source_contact_id'] != null) contactIds.add(textOf(row['source_contact_id']));
+          if (row['source_prospect_id'] != null) prospectIds.add(textOf(row['source_prospect_id']));
+        } else if (customerIds.contains(row['converted_customer_id']) ||
+            (row['_prospect'] == true ? prospectIds : contactIds).contains(id)) {
+          continue;
+        }
+        if (!known.add('${name.isEmpty ? id : name}|${date.year}|${date.month}|${date.day}')) continue;
+        birthdayPool.add({...row, '_birthday_source': primary ? '成交客戶' : '九宮格'});
+      }
+    }
     final nextMonth = now.month == 12 ? 1 : now.month + 1;
     final upcoming = birthdayPool.where((row) {
       final raw = row['birthday']?.toString();
@@ -814,275 +867,98 @@ class _DashboardPageState extends State<DashboardPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('首頁戰情室'),
-        actions: [
-          IconButton(onPressed: load, icon: const Icon(Icons.refresh)),
-          IconButton(
-            onPressed: () => Supabase.instance.client.auth.signOut(),
-            icon: const Icon(Icons.logout),
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: load,
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            const ClassicHeader(
-              kicker: '客戶名單總表',
-              title: '首頁戰情室',
-              subtitle: '成交客戶 → 轉介紹 → 新成交',
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 22, 20, 100),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    '整體概況',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 14),
-                  GridView.count(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    crossAxisCount: 2,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                    childAspectRatio: 1.25,
-                    children: [
-                      MetricCard(value: counts['customers']!, label: '成交客戶'),
-                      MetricCard(value: counts['contacts']!, label: '總人脈'),
-                      MetricCard(value: counts['prospects']!, label: '經營名單'),
-                      MetricCard(
-                        value: counts['recruitments']!,
-                        label: '增員名單',
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const RecruitmentPage(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const GiftManagementPage(),
-                        ),
-                      ),
-                      icon: const Icon(Icons.card_giftcard_rounded),
-                      label: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 14),
-                        child: Text(
-                          '送禮管理',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Card(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Row(children: [
-                            Icon(Icons.cake_outlined),
-                            SizedBox(width: 12),
-                            Text('本月壽星',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w900, fontSize: 17)),
-                          ]),
-                          const SizedBox(height: 10),
-                          if (birthdays.isEmpty)
-                            const Text('本月及下月 5 日前沒有壽星')
-                          else
-                            ...birthdays.map((b) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 6),
-                                  child: Text(
-                                    '${nameWithRocBirthday(b['name'], b['birthday'])}  ・ ${textOf(b['_birthday_source'])}',
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700),
-                                  ),
-                                )),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Card(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              const Expanded(
-                                child: Text(
-                                  '九宮格平均完成度',
-                                  style: TextStyle(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                loading
-                                    ? '—'
-                                    : '${(gridCompletion * 100).round()}%',
-                                style: const TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w900,
-                                  color: navy,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            loading ? '計算中' : '每位成交客戶 8 格；該格有至少 1 位人脈即算完成',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF6E788D),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          LinearProgressIndicator(
-                            value: loading ? null : gridCompletion,
-                            minHeight: 11,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class ClassicHeader extends StatelessWidget {
-  const ClassicHeader({
-    super.key,
-    required this.kicker,
-    required this.title,
-    required this.subtitle,
-  });
-
-  final String kicker;
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(28, 26, 28, 30),
-      decoration: const BoxDecoration(
-        color: navy,
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(42)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            kicker,
-            style: const TextStyle(
-              color: Colors.white70,
-              letterSpacing: 2,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            title,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 34,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            style: const TextStyle(color: Colors.white, fontSize: 17),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class MetricCard extends StatelessWidget {
-  const MetricCard({
-    super.key,
-    required this.value,
-    required this.label,
-    this.onTap,
-  });
-
-  final int value;
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: Color(0xFFE2E7F0)),
-      ),
+    final now = DateTime.now();
+    final pct = (gridCompletion * 100).round();
+    Widget metric(String key, String title, int tab) => Expanded(
       child: InkWell(
-        borderRadius: BorderRadius.circular(24),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '$value',
-                style: const TextStyle(
-                  fontSize: 38,
-                  fontWeight: FontWeight.w900,
-                  color: navy,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 17,
-                  color: Color(0xFF6E788D),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+        onTap: () => shellIndexNotifier.value = tab,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+          child: Column(children: [
+            FittedBox(child: Text(loading ? '—' : '${counts[key]}',
+              style: const TextStyle(color: Colors.white,fontWeight: FontWeight.w800,fontSize: 27))),
+            FittedBox(child: Text(title, style: const TextStyle(color: Color(0xFFD5E7F4),fontSize: 14))),
+          ])),
+      ));
+    return Scaffold(
+      appBar: AppBar(title: const Text('客戶名單總表',style: TextStyle(fontWeight: FontWeight.w800)),
+        actions: [
+          IconButton(tooltip: '重新整理', onPressed: load,icon: const Icon(Icons.refresh_rounded)),
+          IconButton(tooltip: '登出',onPressed: () => Supabase.instance.client.auth.signOut(),icon: const Icon(Icons.logout)),
+        ]),
+      body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760),
+        child: RefreshIndicator(onRefresh: load,child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16,8,16,36),
+          children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(14,18,14,14),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(22),
+                gradient: const LinearGradient(colors: [navy,Color(0xFF135C70)], end: Alignment.bottomRight)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text('${now.month} 月 ${now.day} 日   /   名單概況',
+                    style: const TextStyle(color: Colors.white,fontWeight: FontWeight.w700))),
+                const SizedBox(height: 6),
+                Row(children: [
+                  metric('customers','成交客戶',1),metric('prospects','經營客戶',3),
+                  metric('contacts','九宮格人脈',2),metric('recruitments','增員名單',4),
+                ]),
+                const Divider(color: Colors.white24),
+                InkWell(onTap: () => shellIndexNotifier.value = 2,
+                  child: Padding(padding: const EdgeInsets.fromLTRB(6,6,6,4),
+                    child: Column(children: [
+                      Row(children: [
+                        const Expanded(child: Text('成交客戶九宮格完成度',style: TextStyle(color: Colors.white))),
+                        Text(loading ? '—' : '$pct%',style: const TextStyle(color: Colors.white,fontWeight: FontWeight.bold)),
+                        const Icon(Icons.chevron_right,color: Colors.white,size: 18),
+                      ]),
+                      const SizedBox(height: 9),
+                      LinearProgressIndicator(value: loading ? null : gridCompletion,minHeight: 6,
+                        borderRadius: BorderRadius.circular(8),backgroundColor: Colors.white24,color: const Color(0xFF80E4CD)),
+                    ]))),
+              ])),
+            const SizedBox(height: 16),
+            Row(children: [
+              const Icon(Icons.cake_outlined,color: jade),
+              const SizedBox(width: 8),
+              const Expanded(child: Text('近期壽星',style: TextStyle(fontSize: 20,fontWeight: FontWeight.w800,color: navy))),
+              TextButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GiftManagementPage())),
+                icon: const Icon(Icons.card_giftcard_rounded,size: 18),label: const Text('送禮管理')),
+            ]),
+            const Text('本月及下月 5 日前',style: TextStyle(color: Color(0xFF516777))),
+            const SizedBox(height: 10),
+            if (loading) const LinearProgressIndicator()
+            else if (birthdays.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(20),child: Text('這段期間沒有壽星')))
+            else for (final b in birthdays) _BirthdayTile(row: b,now: now),
+          ])))),
     );
+  }
+}
+
+class _BirthdayTile extends StatelessWidget {
+  const _BirthdayTile({required this.row,required this.now});
+  final Map<String,dynamic> row;
+  final DateTime now;
+  @override
+  Widget build(BuildContext context) {
+    final date = DateTime.parse(textOf(row['birthday']));
+    final today = date.month == now.month && date.day == now.day;
+    return Card(margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14,vertical: 12),
+        child: Row(children: [
+          Container(width: 64,padding: const EdgeInsets.symmetric(horizontal: 5,vertical: 10),
+            decoration: BoxDecoration(color: today ? jade : const Color(0xFFE4F5F0),borderRadius: BorderRadius.circular(12)),
+            child: FittedBox(fit: BoxFit.scaleDown,child: Text(today ? '今天' : DateFormat('MM/dd').format(date),
+              style: TextStyle(color: today ? Colors.white : jade,fontWeight: FontWeight.w800,fontSize: 16)))),
+          const SizedBox(width: 14),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
+            Text(textOf(row['name']),softWrap: true,style: const TextStyle(fontSize: 18,height: 1.45,fontWeight: FontWeight.w700,color: navy)),
+            const SizedBox(height: 3),
+            Text("${row['_birthday_source']}  ·  ${formatRocBirthday(row['birthday'])}",
+              style: const TextStyle(fontSize: 14,height: 1.45,color: Color(0xFF536879))),
+          ])),
+        ])));
   }
 }
 
@@ -1109,9 +985,22 @@ class _GridPageState extends State<GridPage>
   ];
 
   final repo = Repo();
-  List<Map<String, dynamic>> customers = [];
-  List<Map<String, dynamic>> contacts = [];
-  String? selectedCustomerId;
+  List<Map<String,dynamic>> closed = [];
+  List<Map<String,dynamic>> active = [];
+  List<Map<String,dynamic>> contacts = [];
+  bool prospectMode = false;
+  bool loadingGrid = true;
+  String? closedId;
+  String? activeId;
+  String? get selectedCustomerId => prospectMode ? activeId : closedId;
+  set selectedCustomerId(String? id) {
+    if (prospectMode) {activeId = id;} else {closedId = id;}
+  }
+  List<Map<String,dynamic>> get customers => prospectMode ? active : closed;
+  String get kind => prospectMode ? '經營客戶' : '成交客戶';
+  bool owns(Map<String,dynamic> e) => prospectMode
+      ? e['customer_id'] == null && e['referred_by_prospect_id'] == activeId
+      : e['customer_id'] == closedId;
 
   @override
   bool get wantKeepAlive => true;
@@ -1133,20 +1022,20 @@ class _GridPageState extends State<GridPage>
   Future<void> load() async {
     final request = ++revision;
     try {
-    final data = await Future.wait([repo.list('customers'), repo.list('contacts')]);
-    if (!mounted || request != revision) return;
-    final c = data[0];
-    final p = data[1];
-    setState(() {
-      customers = c;
-      contacts = p;
-      if (selectedCustomerId != null &&
-          !customers.any((e) => e['id'].toString() == selectedCustomerId)) {
-        selectedCustomerId = null;
-      }
-    });
+      final data = await Future.wait([repo.list('customers'), repo.list('contacts'), repo.list('prospects')]);
+      if (!mounted || request != revision) return;
+      setState(() {
+        closed = data[0];
+        active = data[2].where((p) => p['status'] != '已轉客戶' && p['converted_customer_id'] == null).toList();
+        contacts = _gridEntries(closed, data[1],data[2]);
+        if (!closed.any((c) => c['id'] == closedId)) closedId = null;
+        if (!active.any((p) => p['id'] == activeId)) activeId = null;
+        loadingGrid = false;
+      });
     } catch (_) {
-      if (mounted && request == revision) snack(context, '九宮格更新失敗，請重新整理');
+      if (!mounted || request != revision) return;
+      setState(() => loadingGrid = false);
+      snack(context, '九宮格更新失敗，請重新整理');
     }
   }
 
@@ -1154,37 +1043,38 @@ class _GridPageState extends State<GridPage>
     if (selectedCustomerId == null) return 0;
     return contacts
         .where((e) =>
-            e['customer_id']?.toString() == selectedCustomerId &&
+            owns(e) &&
             e['category']?.toString() == category)
         .length;
   }
 
   Future<void> chooseCustomer() async {
     if (customers.isEmpty) {
-      snack(context, '目前沒有成交客戶，請先到「客戶」新增');
+      snack(context, loadingGrid ? '名單載入中' : '目前沒有$kind');
       return;
     }
-    final search = TextEditingController();
+    var query = '';
     final picked = await showModalBottomSheet<String?>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (context) => StatefulBuilder(
         builder: (context, setSheetState) {
-          final q = search.text.trim().toLowerCase();
+          final q = query.trim().toLowerCase();
           final filtered = customers.where((c) {
             if (q.isEmpty) return true;
             return textOf(c['name']).toLowerCase().contains(q) ||
                 textOf(c['phone']).toLowerCase().contains(q);
           }).toList();
           return SizedBox(
-            height: MediaQuery.of(context).size.height * .78,
+            height: MediaQuery.of(context).size.height * .88,
+            child: Padding(padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
             child: Column(children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                 child: Row(children: [
-                  const Expanded(
-                      child: Text('選擇成交客戶',
+                  Expanded(
+                      child: Text('選擇$kind',
                           style: TextStyle(
                               fontSize: 22, fontWeight: FontWeight.w900))),
                   IconButton(
@@ -1195,9 +1085,8 @@ class _GridPageState extends State<GridPage>
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: TextField(
-                  controller: search,
                   autofocus: true,
-                  onChanged: (_) => setSheetState(() {}),
+                  onChanged: (v) => setSheetState(() => query = v),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
                     hintText: '搜尋姓名或電話',
@@ -1212,7 +1101,7 @@ class _GridPageState extends State<GridPage>
               ),
               Expanded(
                 child: filtered.isEmpty
-                    ? const Center(child: Text('找不到符合的成交客戶'))
+                    ? Center(child: Text('找不到符合的$kind'))
                     : ListView.builder(
                         itemCount: filtered.length,
                         itemBuilder: (context, index) {
@@ -1228,13 +1117,12 @@ class _GridPageState extends State<GridPage>
                         },
                       ),
               ),
-            ]),
+            ])),
           );
         },
       ),
     );
-    search.dispose();
-    if (picked == null) return;
+    if (!mounted || picked == null) return;
     setState(() => selectedCustomerId = picked.isEmpty ? null : picked);
   }
 
@@ -1243,19 +1131,53 @@ class _GridPageState extends State<GridPage>
     super.build(context);
     final customer = selectedCustomer;
     final enabled = customer != null;
-    final total = enabled
-        ? contacts
-            .where((e) => e['customer_id']?.toString() == selectedCustomerId)
-            .length
-        : 0;
-
+    final total = enabled ? contacts.where(owns).length : 0;
+    final filled = enabled ? categories.where((c) => countFor(c) > 0).length : 0;
+    Widget menu(bool mode,String title,int count) {
+      final chosen = prospectMode == mode;
+      return Expanded(child: Material(
+        color: chosen ? navy : Colors.white, borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () {
+            setState(() => prospectMode = mode);
+            if (!loadingGrid) chooseCustomer();
+          },
+          child: Padding(padding: const EdgeInsets.symmetric(vertical: 16,horizontal: 8),
+            child: FittedBox(fit: BoxFit.scaleDown,child: Row(mainAxisSize: MainAxisSize.min,children: [
+              Text('$title  $count',style: TextStyle(fontSize: 16,fontWeight: FontWeight.w800,color: chosen ? Colors.white : navy)),
+              Icon(Icons.expand_more_rounded,color: chosen ? Colors.white : navy),
+            ]))),
+        )));
+    }
     return Scaffold(
-      appBar: AppBar(title: const Text('九宮格')),
-      body: RefreshIndicator(
+      appBar: AppBar(title: const Text('九宮格',style: TextStyle(fontWeight: FontWeight.w800)),
+        actions: [
+          if (customer != null) IconButton(tooltip: '推薦樹狀圖',icon: const Icon(Icons.account_tree_outlined),
+            onPressed: () => Navigator.push(context,MaterialPageRoute(builder: (_) => tree.ReferralTreePage(
+              rootCustomer: prospectMode ? {...customer,'id':'p:${customer['id']}','_active':true} : customer)))),
+          IconButton(tooltip: '重新整理',onPressed: load,icon: const Icon(Icons.refresh))]),
+      body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 600),
+        child: RefreshIndicator(
         onRefresh: load,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 40),
           children: [
+            Row(children: [menu(false,'成交客戶',closed.length),const SizedBox(width: 8),menu(true,'經營客戶',active.length)]),
+            const SizedBox(height: 16),
+            if (loadingGrid) const LinearProgressIndicator()
+            else if (customer != null) Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
+                Text(textOf(customer['name']),style: const TextStyle(fontSize: 22,color: navy,fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                Text('$kind  ·  已填 $filled / 8 格  ·  推薦 $total 人',style: const TextStyle(color: jade,fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(value: filled / 8,color: jade,backgroundColor: const Color(0xFFDAE6EC),borderRadius: BorderRadius.circular(6)),
+              ]))
+            else const Text('選擇上方名單或點中央格搜尋推薦人',textAlign: TextAlign.center,style: TextStyle(color: navy)),
+            const SizedBox(height: 18),
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -1264,7 +1186,7 @@ class _GridPageState extends State<GridPage>
                 crossAxisCount: 3,
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
-                childAspectRatio: 1,
+                childAspectRatio: .91,
               ),
               itemBuilder: (context, index) {
                 if (index == 4) {
@@ -1278,14 +1200,14 @@ class _GridPageState extends State<GridPage>
                       child: Center(
                         child: Padding(
                           padding: const EdgeInsets.all(8),
-                          child: Column(
+                          child: FittedBox(fit: BoxFit.scaleDown,child: SizedBox(width: 100,child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
                                 customer == null
-                                    ? '點此選擇\n成交客戶'
+                                    ? '點此選擇\n$kind'
                                     : textOf(customer['name']),
-                                textAlign: TextAlign.center,
+                                textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                     color: Colors.white,
                                     fontWeight: FontWeight.w900,
@@ -1303,7 +1225,7 @@ class _GridPageState extends State<GridPage>
                                 ),
                               ],
                             ],
-                          ),
+                          ))),
                         ),
                       ),
                     ),
@@ -1321,7 +1243,7 @@ class _GridPageState extends State<GridPage>
                     borderRadius: BorderRadius.circular(20),
                     onTap: !enabled
                         ? () {
-                            snack(context, '請先選擇成交客戶');
+                            chooseCustomer();
                           }
                         : () async {
                             await Navigator.push(
@@ -1330,6 +1252,9 @@ class _GridPageState extends State<GridPage>
                                 builder: (_) => ContactCategoryPage(
                                   category: category,
                                   customerId: selectedCustomerId!,
+                                  prospectMode: prospectMode,
+                                  inheritedIds: contacts.where((e) => owns(e) && e['_prospect'] == true && e['category'] == category)
+                                      .map((e) => textOf(e['id'])).toList(),
                                   customerName: textOf(customer['name']),
                                 ),
                               ),
@@ -1346,7 +1271,7 @@ class _GridPageState extends State<GridPage>
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w900)),
                             const SizedBox(height: 6),
-                            Text(enabled ? '$count 人' : '—'),
+                            Text(enabled ? '$count 人' : '—',style: TextStyle(fontSize: 17,fontWeight: FontWeight.w800,color: count > 0 ? jade : navy)),
                           ],
                         ),
                       ),
@@ -1355,18 +1280,9 @@ class _GridPageState extends State<GridPage>
                 );
               },
             ),
-            if (!enabled)
-              const Padding(
-                padding: EdgeInsets.only(top: 16),
-                child: Text(
-                  '請點九宮格中央選擇成交客戶，選定後才能查看或新增推薦人脈。',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0xFF6E788D)),
-                ),
-              ),
           ],
         ),
-      ),
+      ))),
     );
   }
 }
@@ -1377,11 +1293,15 @@ class ContactCategoryPage extends StatefulWidget {
     required this.category,
     required this.customerId,
     required this.customerName,
+    required this.prospectMode,
+    required this.inheritedIds,
   });
 
   final String category;
   final String customerId;
   final String customerName;
+  final bool prospectMode;
+  final List<String> inheritedIds;
 
   @override
   State<ContactCategoryPage> createState() => _ContactCategoryPageState();
@@ -1398,11 +1318,38 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
   }
 
   Future<void> load() async {
-    final all = await repo.client.from('contacts').select()
-        .eq('user_id', repo.uid).eq('customer_id', widget.customerId)
-        .eq('category', widget.category).order('created_at', ascending: false);
-    if (mounted) setState(() => rows = all);
+    final request = ++categoryRevision;
+    try {
+      final results = await Future.wait<List<Map<String,dynamic>>>([
+        if (!widget.prospectMode)
+          repo.client.from('contacts').select().eq('user_id', repo.uid)
+              .eq('customer_id',widget.customerId).eq('category',widget.category).order('created_at',ascending:false),
+        if (widget.prospectMode)
+          repo.client.from('prospects').select().eq('user_id',repo.uid)
+              .eq('referred_by_prospect_id',widget.customerId).eq('source_category',widget.category).order('created_at',ascending:false)
+        else if (widget.inheritedIds.isNotEmpty)
+          repo.client.from('prospects').select().eq('user_id',repo.uid)
+              .inFilter('id',widget.inheritedIds).eq('source_category',widget.category),
+      ]);
+      if (!mounted || categoryRevision != request) return;
+      setState(() {
+        rows = [
+          if (!widget.prospectMode) ...results.first,
+          if (widget.prospectMode || results.length > 1)
+            for (final p in results.last)
+              {...p, '_prospect': true, 'status': p['status']=='已轉客戶' ? '已成交' : p['status']},
+        ];
+        categoryLoading = false;
+      });
+    } catch (_) {
+      if (!mounted || categoryRevision != request) return;
+      setState(() => categoryLoading = false);
+      snack(context,'推薦名單讀取失敗，請重新整理');
+    }
   }
+
+  int categoryRevision = 0;
+  bool categoryLoading = true;
 
   Future<void> syncProspect(
     String contactId,
@@ -1579,6 +1526,21 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                       'notes': blank(notes.text),
                     };
                     final previous = persisted;
+                    if (widget.prospectMode || previous?['_prospect'] == true) {
+                      values.remove('customer_id');
+                      values.remove('category');
+                      values['source_category'] = widget.category;
+                      if (previous == null) {
+                        values['referred_by_prospect_id'] = widget.customerId;
+                        values['referred_by_name'] = '${widget.customerName}${widget.category}';
+                        final created = await repo.insertReturning('prospects',values);
+                        persisted = {...created, '_prospect':true};
+                      } else {
+                        if (previous['converted_customer_id'] != null) values.remove('status');
+                        await _checkedUpdate(repo,'prospects',textOf(previous['id']),values);
+                        persisted = {...previous,...values};
+                      }
+                    } else {
                     for (final key in ['name','phone','birthday','occupation','company','notes','status']) {
                       if (previous == null || previous[key] != values[key]) changed.add(key);
                     }
@@ -1590,6 +1552,7 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                     }
                     partial = true;
                     await syncProspect(persisted!['id'].toString(), values, changed);
+                    }
                   } catch (_) {
                     if (!context.mounted) return;
                     setSheetState(() => saving = false);
@@ -1653,10 +1616,19 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
       'company': row['company'],
       'notes': row['notes'],
       'closed_date': DateTime.now().toIso8601String().split('T').first,
-      'referred_by_customer_id': widget.customerId,
-      'source_contact_id': row['id'].toString(),
+      if (!widget.prospectMode) 'referred_by_customer_id': widget.customerId,
+      if (row['_prospect'] == true) 'source_prospect_id': row['id'].toString()
+      else 'source_contact_id': row['id'].toString(),
     });
 
+    if (row['_prospect'] == true) {
+      await _checkedUpdate(repo,'prospects',textOf(row['id']),{
+        'status':'已轉客戶','converted_customer_id':customer['id'],
+      });
+      if (mounted) snack(context,'已轉入成交客戶，推薦關係已保留');
+      await load();
+      return;
+    }
     await repo.update('contacts', row['id'].toString(), {
       'status': '已成交',
       'converted_customer_id': customer['id'].toString(),
@@ -1676,12 +1648,13 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       bottomNavigationBar: mainNavigationBar(context, 2),
-      appBar: AppBar(title: Text('${widget.customerName}｜${widget.category}')),
+      appBar: AppBar(title: Text('${widget.customerName}｜${widget.category}'),
+        actions: [IconButton(onPressed: load,icon: const Icon(Icons.refresh))]),
       floatingActionButton: FloatingActionButton.extended(
           onPressed: () => edit(),
           icon: const Icon(Icons.person_add),
           label: const Text('新增推薦')),
-      body: rows.isEmpty
+      body: categoryLoading ? const Center(child: CircularProgressIndicator()) : rows.isEmpty
           ? Center(
               child: Text('${widget.customerName}目前沒有「${widget.category}」推薦人脈'))
           : RefreshIndicator(
@@ -1702,7 +1675,7 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                         children: [
                           Expanded(
                             child: Text(
-                              nameWithRocBirthday(row['name'], row['birthday']),
+                              textOf(row['name']),
                               style:
                                   const TextStyle(fontWeight: FontWeight.w900),
                             ),
@@ -1746,11 +1719,6 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                           ),
                         ],
                       ),
-                      subtitle: Text([
-                        textOf(row['occupation']),
-                        textOf(row['company']),
-                        textOf(row['phone']),
-                      ].where((e) => e.isNotEmpty).join('・')),
                       trailing: PopupMenuButton<String>(
                         onSelected: (value) async {
                           if (value == 'edit') {
@@ -1759,8 +1727,11 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                             await convertToCustomer(row);
                           } else {
                             await confirmDelete(context, () async {
-                              await repo.remove(
-                                  'contacts', row['id'].toString());
+                              if (row['_prospect'] == true) {
+                                await _checkedUpdate(repo,'prospects',textOf(row['id']),{'referred_by_prospect_id': null});
+                              } else {
+                                await repo.remove('contacts',row['id'].toString());
+                              }
                               await load();
                             });
                           }
@@ -1770,8 +1741,7 @@ class _ContactCategoryPageState extends State<ContactCategoryPage> {
                           if (!converted)
                             const PopupMenuItem(
                                 value: 'convert', child: Text('轉為成交客戶')),
-                          const PopupMenuItem(
-                              value: 'delete', child: Text('刪除')),
+                          PopupMenuItem(value: 'delete', child: Text(row['_prospect']==true ? '移出九宮格' : '刪除')),
                         ],
                       ),
                     ),
@@ -1926,7 +1896,7 @@ class _ProspectsPageState extends State<ProspectsPage>
             items: sourceOptions
                 .map((e) => DropdownMenuItem(value: e, child: Text(e)))
                 .toList(),
-            onChanged: (value) {
+            onChanged: row?['referred_by_prospect_id'] != null || row?['source_contact_id'] != null ? null : (value) {
               if (value != null) setSheetState(() => sourceType = value);
             },
           ),

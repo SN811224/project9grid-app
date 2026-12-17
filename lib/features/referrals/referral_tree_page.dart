@@ -19,6 +19,7 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
   bool loading = true;
   bool expandAll = false;
   Map<String, dynamic>? displayRoot;
+  final Set<String> opened = {};
   final Set<String> collapsed = <String>{};
 
   @override
@@ -54,12 +55,41 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
   }
 
   Future<void> load() async {
-    final c = await repo.list('customers');
-    final p = await repo.list('contacts');
+    final data = await Future.wait([repo.list('customers'),repo.list('contacts'),repo.list('prospects')]);
     if (!mounted) return;
-
-    customers = c;
-    contacts = p;
+    final sold = <String,String>{
+      for (final p in data[2])
+        if (p['converted_customer_id'] != null) textOf(p['id']):textOf(p['converted_customer_id']),
+      for (final c in data[0])
+        if (c['source_prospect_id'] != null) textOf(c['source_prospect_id']):textOf(c['id']),
+    };
+    String nodeId(dynamic id) => sold[id] ?? 'p:$id';
+    final parents = <String,String>{};
+    final linked = <String,String>{};
+    for (final p in data[2]) {
+      final id = nodeId(p['id']);
+      if (p['source_contact_id'] != null) linked[textOf(p['source_contact_id'])] = id;
+      if (p['referred_by_prospect_id'] != null) {
+        parents[id] = nodeId(p['referred_by_prospect_id']);
+      } else if (p['source_customer_id'] != null && p['source_contact_id'] != null) {
+        parents[id] = textOf(p['source_customer_id']);
+      }
+    }
+    customers = [
+      for (final c in data[0])
+        {...c, 'referred_by_customer_id': c['referred_by_customer_id'] ?? parents[c['id']]},
+      for (final p in data[2])
+        if (!sold.containsKey(p['id']))
+          {...p, 'id':nodeId(p['id']), '_active':true, 'referred_by_customer_id':parents[nodeId(p['id'])]},
+    ];
+    contacts = [
+      for (final c in data[1])
+        {...c,'converted_customer_id': c['converted_customer_id'] ?? linked[c['id']]},
+      for (final p in data[2])
+        if (p['referred_by_prospect_id'] != null && p['source_contact_id'] == null)
+          {...p, 'customer_id':nodeId(p['referred_by_prospect_id']),
+            'converted_customer_id':nodeId(p['id']), 'category':p['source_category']},
+    ];
     final requested =
         byId(widget.rootCustomer['id']?.toString()) ?? widget.rootCustomer;
 
@@ -185,7 +215,7 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
 
     final hasChildren = referrals.isNotEmpty || directChildren.isNotEmpty;
     final shouldAutoCollapse =
-        !expandAll && keyword.isEmpty && depth >= 2 && hasChildren;
+        !expandAll && keyword.isEmpty && depth >= 2 && hasChildren && !opened.contains(id);
     final isCollapsed = collapsed.contains(id) || shouldAutoCollapse;
 
     final childWidgets = <Widget>[];
@@ -241,7 +271,7 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
 
     return Padding(
       padding: EdgeInsets.only(
-        left: depth == 0 ? 0 : 22,
+        left: depth == 0 || depth > 5 ? 0 : 9,
         top: depth == 0 ? 0 : 7,
       ),
       child: Container(
@@ -252,7 +282,7 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
                   left: BorderSide(color: Colors.grey.shade300),
                 ),
               ),
-        padding: EdgeInsets.only(left: depth == 0 ? 0 : 12),
+        padding: EdgeInsets.only(left: depth == 0 || depth > 5 ? 0 : 5),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -264,10 +294,11 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
                 onTap: hasChildren
                     ? () {
                         setState(() {
-                          expandAll = false;
-                          if (collapsed.contains(id)) {
+                          if (isCollapsed) {
+                            opened.add(id);
                             collapsed.remove(id);
                           } else {
+                            opened.remove(id);
                             collapsed.add(id);
                           }
                         });
@@ -307,7 +338,8 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      statusBadge('成交客戶', Colors.green),
+                      if (customer['_active'] == true) statusBadge('經營客戶', const Color(0xFF00786D))
+                      else statusBadge('成交客戶', Colors.green),
                       if (hasChildren) ...[
                         const SizedBox(width: 6),
                         Icon(
@@ -400,6 +432,7 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
               setState(() {
                 expandAll = !expandAll;
                 collapsed.clear();
+                opened.clear();
               });
             },
             icon: Icon(

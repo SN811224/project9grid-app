@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/data/repo.dart';
+import '../../core/navigation/shell_navigation.dart';
 import '../../core/utils/text_utils.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../policies/policies_page.dart';
@@ -21,7 +22,8 @@ class _CustomersPageState extends State<CustomersPage>
   final repo = Repo();
   final search = TextEditingController();
   List<Map<String, dynamic>> rows = [];
-  List<Map<String, dynamic>> customerLogs = [];
+  Map<String, DateTime> latestDates = {};
+  int revision = 0;
   bool loading = true;
 
   @override
@@ -30,31 +32,46 @@ class _CustomersPageState extends State<CustomersPage>
   @override
   void initState() {
     super.initState();
+    shellIndexNotifier.addListener(_onTab);
     load();
   }
 
-  Future<void> load() async {
-    final next = await repo.list('customers');
-    final logs = await repo.list('follow_logs');
-    if (!mounted) return;
-    setState(() {
-      rows = next;
-      customerLogs = logs;
-      loading = false;
-    });
+  void _onTab() {
+    if (mounted && shellIndexNotifier.value == 1) load();
   }
 
-  DateTime? lastCustomerProgress(Map<String, dynamic> row) {
-    final id = row['id'].toString();
-    final dates = customerLogs
-        .where((e) => e['customer_id']?.toString() == id)
-        .map((e) => parseAnyDate(e['contacted_at'] ?? e['created_at']))
-        .whereType<DateTime>()
-        .toList()
-      ..sort((a, b) => b.compareTo(a));
-    if (dates.isNotEmpty) return dates.first;
-    return parseAnyDate(row['closed_date'] ?? row['created_at']);
+  @override
+  void dispose() {
+    shellIndexNotifier.removeListener(_onTab);
+    search.dispose();
+    super.dispose();
   }
+
+  Future<void> load() async {
+    final request = ++revision;
+    try {
+      final data = await Future.wait([repo.list('customers'),repo.list('follow_logs')]);
+      if (!mounted || revision != request) return;
+      final dates = <String, DateTime>{};
+      for (final entry in data[1]) {
+        final key = textOf(entry['customer_id']);
+        final date = parseAnyDate(entry['contacted_at'] ?? entry['created_at']);
+        if (date != null && (dates[key] == null || date.isAfter(dates[key]!))) dates[key] = date;
+      }
+      setState(() {
+        rows = data[0];
+        latestDates = dates;
+        loading = false;
+      });
+    } catch (_) {
+      if (!mounted || revision != request) return;
+      setState(() => loading = false);
+      snack(context,'客戶名單更新失敗，請重新整理');
+    }
+  }
+
+  DateTime? lastCustomerProgress(Map<String, dynamic> row) =>
+      latestDates[textOf(row['id'])] ?? parseAnyDate(row['closed_date'] ?? row['created_at']);
 
   Future<void> edit([Map<String, dynamic>? row]) async {
     final name = TextEditingController(text: textOf(row?['name']));
