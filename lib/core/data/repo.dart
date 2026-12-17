@@ -1,6 +1,15 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class Repo {
+  static int changes=0;
+  Future<List<Map<String,dynamic>>> dates(String table,String columns) async =>
+      await client.from(table).select(columns).eq('user_id',uid);
+
+  Future<List<Map<String,dynamic>>> customerPolicies(String id) async =>
+      await client.from('policies').select('*,policy_riders(*)')
+        .eq('user_id',uid).eq('customer_id',id).order('created_at',ascending:false);
+
+
   SupabaseClient get client => Supabase.instance.client;
 
   String get uid {
@@ -20,6 +29,7 @@ class Repo {
 
   Future<void> insert(String table, Map<String, dynamic> values) async {
     await client.from(table).insert({'user_id': uid, ...values});
+    changes++;
   }
 
   Future<Map<String, dynamic>> insertReturning(
@@ -31,6 +41,7 @@ class Repo {
         .insert({'user_id': uid, ...values})
         .select()
         .single();
+    changes++;
     return Map<String, dynamic>.from(row);
   }
 
@@ -100,10 +111,12 @@ class Repo {
     Map<String, dynamic> values,
   ) async {
     await client.from(table).update(values).eq('id', id).eq('user_id', uid);
+    changes++;
   }
 
   Future<void> remove(String table, String id) async {
     await client.from(table).delete().eq('id', id).eq('user_id', uid);
+    changes++;
   }
 
   Future<List<Map<String, dynamic>>> policies() async {

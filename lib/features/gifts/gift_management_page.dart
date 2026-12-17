@@ -1,3 +1,4 @@
+import '../../core/preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -18,6 +19,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
   final NumberFormat currency = NumberFormat.decimalPattern('zh_TW');
 
   String selectedFilter = '黑鑽級';
+  int sent=0;
 
   bool loading = true;
 
@@ -40,12 +42,13 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
     }
 
     try {
-      final result = await repo.familySummaries();
+      final (result,records) = await (repo.familySummaries(),repo.giftDeliveryMap('customer')).wait;
 
       if (!mounted) return;
 
       setState(() {
         families = result;
+        sent=result.where((f)=>records[f.familyId]?.delivered==true).length;
         loading = false;
       });
     } catch (e) {
@@ -271,7 +274,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
                         familyName: familyNameController.text,
                         customerIds: selectedIds.toList(),
                         primaryCustomerId: primaryId!,
-                        giftQuantity: 1,
+                        giftQuantity: family?.giftQuantity??1,
                       );
 
                       if (dialogContext.mounted) {
@@ -410,48 +413,13 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
     required String subtitle,
     required VoidCallback onTap,
   }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(24),
-      onTap: onTap,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 180),
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 30),
-            const SizedBox(height: 18),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.grey.shade700,
-                ),
-              ),
-            const Align(
-              alignment: Alignment.centerRight,
-              child: Icon(Icons.chevron_right),
-            ),
-          ],
-        ),
-      ),
-    );
+    return Card(child:ListTile(onTap:onTap,
+      leading:CircleAvatar(backgroundColor:const Color(0xFFE2F4F0),child:Icon(icon,color:teal)),
+      title:Text(title,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:17)),
+      subtitle:Text(subtitle),trailing:const Icon(Icons.chevron_right)));
   }
 
   Future<void> showFamilyManagement() async {
-    await load();
     if (!mounted) return;
 
     await showModalBottomSheet<void>(
@@ -497,9 +465,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
                       onPressed: () async {
                         Navigator.pop(sheetContext);
                         await openFamilyEditor();
-                        if (mounted) {
-                          await load();
-                        }
+
                       },
                       icon: const Icon(Icons.add),
                       label: const Text('建立家庭'),
@@ -606,48 +572,44 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: giftEntryCard(
-                  icon: Icons.people_alt_rounded,
-                  title: '客戶送禮',
-                  subtitle: '家庭送禮進度與客戶分級',
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const CustomerGiftPage(),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: giftEntryCard(
-                  icon: Icons.handshake_rounded,
-                  title: '經營送禮',
-                  subtitle: '目前經營名單送禮進度',
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const GiftDeliveryProgressPage(
-                          personType: 'prospect',
-                          title: '經營送禮進度',
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+      body: RefreshIndicator(onRefresh:load,child:ListView(
+        physics:const AlwaysScrollableScrollPhysics(),
+        padding:const EdgeInsets.fromLTRB(16,8,16,36),children:[
+          OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            const Text('家庭送禮進度',style:TextStyle(fontWeight:FontWeight.w700)),
+            const SizedBox(height:10),
+            Text(loading?'讀取中…':'已送 $sent / ${families.length} 戶',style:const TextStyle(fontSize:24,fontWeight:FontWeight.w800)),
+            const SizedBox(height:12),
+            LinearProgressIndicator(value:loading?null:families.isEmpty?0.0:sent/families.length,
+              color:const Color(0xFF82E6D0),backgroundColor:Colors.white24,minHeight:7,borderRadius:BorderRadius.circular(8)),
+            const SizedBox(height:12),
+            Text('待送 ${families.length-sent} 戶  ·  共 ${families.fold<int>(0,(n,f)=>n+f.giftQuantity)} 份'),
+          ])),
+          if(error!=null)TextButton(onPressed:load,child:const Text('進度讀取失敗，點此重試')),
+          const SizedBox(height:12),
+          giftEntryCard(icon:Icons.people_alt_rounded,title:'客戶送禮',subtitle:'分級、查詢家庭與勾選送禮進度',onTap:()async{
+            await Navigator.push(context,MaterialPageRoute(builder:(_)=>const CustomerGiftPage()));
+            if(mounted)await load();
+          }),
+          giftEntryCard(icon:Icons.handshake_rounded,title:'經營送禮',subtitle:'查看經營名單及待送人員',onTap:(){
+            Navigator.push(context,MaterialPageRoute(builder:(_)=>const GiftDeliveryProgressPage(personType:'prospect',title:'經營送禮進度')));
+          }),
+          giftEntryCard(icon:Icons.family_restroom_rounded,title:'家庭管理',subtitle:'新增家庭、編輯成員及主要收禮人',onTap:showFamilyManagement),
+          const SizedBox(height:16),
+          Row(children:[const Expanded(child:Text('家庭級距',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800,color:ink))),
+            TextButton.icon(onPressed:()async{
+              final result=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>const SettingsPage()));
+              if(result==true && mounted)await load();
+            },icon:const Icon(Icons.tune),label:const Text('設定'))]),
+          for(int i=3;i>=0;i--)Card(child:ListTile(
+            title:Text(tierNames[i],style:const TextStyle(fontWeight:FontWeight.w800)),
+            subtitle:Text(i==0?'未達金級': '年繳達 ${currency.format(Preferences.values[5+i])} 元\n躉繳超過 ${currency.format(Preferences.values[8+i])} 元'),
+            trailing:Text('${families.where((f)=>f.tierName==tierNames[i]).length} 戶',style:const TextStyle(fontWeight:FontWeight.bold,color:teal)),
+            onTap:()async{
+              await Navigator.push(context,MaterialPageRoute(builder:(_)=>CustomerGiftPage(initialTier:tierNames[i])));
+              if(mounted)await load();
+            })),
+        ])),
     );
   }
 }

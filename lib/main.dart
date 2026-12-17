@@ -1,3 +1,4 @@
+import 'core/preferences.dart';
 import 'features/referrals/referral_tree_page.dart' as tree;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -20,8 +21,12 @@ mixin _RefreshTab<T extends StatefulWidget> on State<T> {
   int get tabIndex;
   Future<void> load();
   int revision = 0;
+  DateTime? loadedAt;
+  int seen = -1;
+  bool shouldReload()=>seen!=Repo.changes || loadedAt==null || DateTime.now().difference(loadedAt!).inSeconds>=30;
+  void stamp(){loadedAt=DateTime.now();seen=Repo.changes;}
   void _onTab() {
-    if (mounted && shellIndexNotifier.value == tabIndex) load();
+    if (mounted && shellIndexNotifier.value == tabIndex && shouldReload()) load();
   }
   @override
   void initState() {
@@ -36,8 +41,10 @@ mixin _RefreshTab<T extends StatefulWidget> on State<T> {
 }
 
 Future<void> _checkedUpdate(Repo repo, String table, String id, Map<String,dynamic> data) async {
+  Repo.changes++;
   await repo.client.from(table).update(data).eq('id', id)
       .eq('user_id', repo.uid).select('id').single();
+  Repo.changes++;
 }
 
 const passwordRecoveryRedirect = 'https://sn811224.github.io/project9grid-app/';
@@ -215,6 +222,17 @@ ThemeData appTheme() {
   return ThemeData(
     useMaterial3: true,
     scaffoldBackgroundColor: bg,
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      backgroundColor:ink,foregroundColor:Colors.white,elevation:2),
+    listTileTheme: const ListTileThemeData(iconColor:teal,textColor:ink,
+      contentPadding:EdgeInsets.symmetric(horizontal:16,vertical:3)),
+    bottomSheetTheme: const BottomSheetThemeData(backgroundColor:bg,
+      shape:RoundedRectangleBorder(borderRadius:BorderRadius.vertical(top:Radius.circular(24)))),
+    filledButtonTheme: FilledButtonThemeData(style:FilledButton.styleFrom(
+      backgroundColor:teal,foregroundColor:Colors.white,minimumSize:const Size(48,46),
+      shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14)))),
+    chipTheme: const ChipThemeData(selectedColor:Color(0xFFCDEEE7),backgroundColor:Colors.white,side:BorderSide.none),
+
     navigationBarTheme: const NavigationBarThemeData(
       backgroundColor: Colors.white, indicatorColor: Color(0xFFCCF2E9),
       surfaceTintColor: Colors.transparent, elevation: 0,
@@ -227,11 +245,14 @@ ThemeData appTheme() {
     ),
     colorScheme: ColorScheme.fromSeed(seedColor: navy),
     appBarTheme: const AppBarTheme(
+      foregroundColor:ink,titleTextStyle:TextStyle(color:ink,fontWeight:FontWeight.w800,fontSize:20),
       backgroundColor: bg,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
     ),
     cardTheme: const CardThemeData(
+      shape:RoundedRectangleBorder(borderRadius:BorderRadius.all(Radius.circular(18))),
+      margin:EdgeInsets.symmetric(vertical:4),
       color: Colors.white,
       elevation: 0,
       surfaceTintColor: Colors.transparent,
@@ -300,7 +321,7 @@ class AuthGate extends StatelessWidget {
         }
         return Supabase.instance.client.auth.currentSession == null
             ? const LoginPage()
-            : const ShellPage();
+            : ShellPage(key: ValueKey(Supabase.instance.client.auth.currentUser?.id));
       },
     );
   }
@@ -414,13 +435,11 @@ class _LoginPageState extends State<LoginPage> {
                 24,
                 24,
                 24,
-                MediaQuery.of(context).viewInsets.bottom + 24,
+                24,
               ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  minHeight: constraints.maxHeight -
-                      MediaQuery.of(context).viewInsets.bottom -
-                      48,
+                  minHeight: (constraints.maxHeight - 48).clamp(0.0,double.infinity).toDouble(),
                 ),
                 child: Center(
                   child: ConstrainedBox(
@@ -434,15 +453,11 @@ class _LoginPageState extends State<LoginPage> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.grid_view_rounded, size: 58),
-                            const SizedBox(height: 16),
-                            const Text(
-                              '客戶名單總表',
-                              style: TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
+                            const OceanPanel(child:Column(children:[
+                              Icon(Icons.grid_view_rounded,color:Color(0xFF9BF0DA),size:42),
+                              SizedBox(height:10),
+                              FittedBox(child:Text('客戶名單總表',style:TextStyle(fontSize:26,fontWeight:FontWeight.w800))),
+                            ])),
                             const SizedBox(height: 26),
                             TextField(
                               controller: email,
@@ -656,7 +671,11 @@ class ShellPage extends StatefulWidget {
 class _ShellPageState extends State<ShellPage> {
   late int index;
   final visited = <int>{};
-  final pages = const [
+  late List<Widget> pages=makePages();
+  void _settingsChanged(){
+    if(mounted)setState(()=>pages=makePages());
+  }
+  List<Widget> makePages() => [
     DashboardPage(),
     CustomersPage(),
     GridPage(),
@@ -670,6 +689,7 @@ class _ShellPageState extends State<ShellPage> {
     index = shellIndexNotifier.value;
     visited.add(index);
     shellIndexNotifier.addListener(_syncIndex);
+    Preferences.revision.addListener(_settingsChanged);
   }
 
   void _syncIndex() {
@@ -683,15 +703,17 @@ class _ShellPageState extends State<ShellPage> {
   @override
   void dispose() {
     shellIndexNotifier.removeListener(_syncIndex);
+    Preferences.revision.removeListener(_settingsChanged);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final tabs=pages;
     return Scaffold(
       body: IndexedStack(index: index, children: [
-        for (int i = 0; i < pages.length; i++)
-          if (visited.contains(i)) TickerMode(enabled: index == i, child: pages[i])
+        for (int i = 0; i < tabs.length; i++)
+          if (visited.contains(i)) TickerMode(enabled: index == i, child: tabs[i])
           else const SizedBox.shrink(),
       ]),
       bottomNavigationBar: mainNavigationBar(context, index),
@@ -772,6 +794,7 @@ class _DashboardPageState extends State<DashboardPage>
   }
 
   Future<void> load() async {
+    stamp();
     final request = ++revision;
     try {
     final data = await Future.wait<List<Map<String, dynamic>>>([
@@ -858,6 +881,7 @@ class _DashboardPageState extends State<DashboardPage>
       loading = false;
     });
     } catch (_) {
+      if (request==revision) loadedAt=null;
       if (!mounted || request != revision) return;
       setState(() => loading = false);
       snack(context, '首頁更新失敗，請點右上角重新整理');
@@ -883,6 +907,10 @@ class _DashboardPageState extends State<DashboardPage>
     return Scaffold(
       appBar: AppBar(title: const Text('客戶名單總表',style: TextStyle(fontWeight: FontWeight.w800)),
         actions: [
+          IconButton(tooltip:'設定',icon:const Icon(Icons.settings_outlined),onPressed:() async {
+            final saved=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>const SettingsPage()));
+            if(saved==true && context.mounted)snack(context,'燈號與送禮級距已更新');
+          }),
           IconButton(tooltip: '重新整理', onPressed: load,icon: const Icon(Icons.refresh_rounded)),
           IconButton(tooltip: '登出',onPressed: () => Supabase.instance.client.auth.signOut(),icon: const Icon(Icons.logout)),
         ]),
@@ -1020,6 +1048,7 @@ class _GridPageState extends State<GridPage>
   }
 
   Future<void> load() async {
+    stamp();
     final request = ++revision;
     try {
       final data = await Future.wait([repo.list('customers'), repo.list('contacts'), repo.list('prospects')]);
@@ -1033,6 +1062,7 @@ class _GridPageState extends State<GridPage>
         loadingGrid = false;
       });
     } catch (_) {
+      if (request==revision) loadedAt=null;
       if (!mounted || request != revision) return;
       setState(() => loadingGrid = false);
       snack(context, '九宮格更新失敗，請重新整理');
@@ -1167,14 +1197,13 @@ class _GridPageState extends State<GridPage>
             Row(children: [menu(false,'成交客戶',closed.length),const SizedBox(width: 8),menu(true,'經營客戶',active.length)]),
             const SizedBox(height: 16),
             if (loadingGrid) const LinearProgressIndicator()
-            else if (customer != null) Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+            else if (customer != null) OceanPanel(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
-                Text(textOf(customer['name']),style: const TextStyle(fontSize: 22,color: navy,fontWeight: FontWeight.w800)),
+                Text(textOf(customer['name']),style: const TextStyle(fontSize: 22,color: Colors.white,fontWeight: FontWeight.w800)),
                 const SizedBox(height: 6),
-                Text('$kind  ·  已填 $filled / 8 格  ·  推薦 $total 人',style: const TextStyle(color: jade,fontWeight: FontWeight.w600)),
+                Text('$kind  ·  已填 $filled / 8 格  ·  推薦 $total 人',style: const TextStyle(color: Color(0xFF9AF4DC),fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
-                LinearProgressIndicator(value: filled / 8,color: jade,backgroundColor: const Color(0xFFDAE6EC),borderRadius: BorderRadius.circular(6)),
+                LinearProgressIndicator(value: filled / 8,color: Color(0xFF9AF4DC),backgroundColor: const Color(0x553C8494),borderRadius: BorderRadius.circular(6)),
               ]))
             else const Text('選擇上方名單或點中央格搜尋推薦人',textAlign: TextAlign.center,style: TextStyle(color: navy)),
             const SizedBox(height: 18),
@@ -1782,9 +1811,10 @@ class _ProspectsPageState extends State<ProspectsPage>
   }
 
   Future<void> load() async {
+    stamp();
     final request = ++revision;
     try {
-      final data = await Future.wait([repo.list('prospects'), repo.list('engagement_logs')]);
+      final data = await Future.wait([repo.list('prospects'), repo.dates('engagement_logs','prospect_id,engaged_on,engaged_at')]);
       if (!mounted || request != revision) return;
       final dates = <String, DateTime>{};
       for (final e in data[1]) {
@@ -1797,6 +1827,7 @@ class _ProspectsPageState extends State<ProspectsPage>
         latest = dates;
       });
     } catch (_) {
+      if(request==revision) loadedAt=null;
       if (mounted && request == revision) snack(context, '名單更新失敗，請重新整理');
     }
   }
@@ -2082,23 +2113,8 @@ class _ProspectsPageState extends State<ProspectsPage>
           icon: const Icon(Icons.person_add_alt_1),
           label: const Text('新增經營')),
       body: Column(children: [
-        Container(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-            decoration: const BoxDecoration(
-                color: navy,
-                borderRadius:
-                    BorderRadius.vertical(bottom: Radius.circular(34))),
-            child: TextField(
-                controller: search,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                    hintText: '搜尋姓名、手機、職業、公司或備註',
-                    prefixIcon: const Icon(Icons.search),
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(18),
-                        borderSide: BorderSide.none)))),
+        ContactSearch(controller:search,onChange:()=>setState((){}),
+          count:active.length,title:'經營',lights:List.generate(3,(i)=>active.where((r)=>followUpLightFor(lastProgressFor(r)).index==i).length)),
         Expanded(
             child: active.isEmpty
                 ? const Center(child: Text('目前沒有經營名單'))
@@ -2489,6 +2505,12 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
                 child: Padding(
                     padding: const EdgeInsets.all(18),
                     child: Column(children: [
+                      OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                        Text('經營紀錄  ·  ${logs.length} 筆',style:const TextStyle(color:Colors.white70)),
+                        const SizedBox(height:6),
+                        Text(textOf(p['name']),style:const TextStyle(fontSize:22,fontWeight:FontWeight.w800)),
+                      ])),
+                      const SizedBox(height:12),
                       infoRow('手機', textOf(p['phone'])),
                       infoRow('LINE', textOf(p['line_id'])),
                       infoRow('生日', formatRocBirthday(p['birthday'])),
@@ -2603,7 +2625,9 @@ class RecruitmentPage extends StatefulWidget {
 }
 
 class _RecruitmentPageState extends State<RecruitmentPage>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, _RefreshTab<RecruitmentPage> {
+  @override
+  int get tabIndex=>4;
   final repo = Repo();
   final search = TextEditingController();
   List<Map<String, dynamic>> rows = [];
@@ -2615,7 +2639,7 @@ class _RecruitmentPageState extends State<RecruitmentPage>
     load();
   }
 
-  int revision = 0;
+
   Map<String, DateTime> latest = {};
   @override
   void dispose() {
@@ -2624,9 +2648,10 @@ class _RecruitmentPageState extends State<RecruitmentPage>
   }
 
   Future<void> load() async {
+    stamp();
     final request = ++revision;
     try {
-      final data = await Future.wait([repo.list('recruitments'), repo.list('recruitment_logs')]);
+      final data = await Future.wait([repo.list('recruitments'), repo.dates('recruitment_logs','recruitment_id,recruited_on')]);
       if (!mounted || request != revision) return;
       final dates = <String, DateTime>{};
       for (final e in data[1]) {
@@ -2639,6 +2664,7 @@ class _RecruitmentPageState extends State<RecruitmentPage>
         latest = dates;
       });
     } catch (_) {
+      if(request==revision) loadedAt=null;
       if (mounted && request == revision) snack(context, '名單更新失敗，請重新整理');
     }
   }
@@ -2798,8 +2824,8 @@ class _RecruitmentPageState extends State<RecruitmentPage>
             ].whereType<Object>().join(' ').toLowerCase().contains(k))
         .toList()
       ..sort((a, b) {
-        final la = followUpLightFor(lastProgressFor(a));
-        final lb = followUpLightFor(lastProgressFor(b));
+        final la = followUpLightFor(lastProgressFor(a),group:2);
+        final lb = followUpLightFor(lastProgressFor(b),group:2);
         final byLight = followUpPriority(la).compareTo(followUpPriority(lb));
         if (byLight != 0) return byLight;
         final da = lastProgressFor(a) ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -2813,27 +2839,8 @@ class _RecruitmentPageState extends State<RecruitmentPage>
           icon: const Icon(Icons.group_add_outlined),
           label: const Text('新增增員')),
       body: Column(children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-          decoration: const BoxDecoration(
-            color: navy,
-            borderRadius: BorderRadius.vertical(bottom: Radius.circular(34)),
-          ),
-          child: TextField(
-            controller: search,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              hintText: '搜尋姓名、手機、職業或公司',
-              prefixIcon: const Icon(Icons.search),
-              filled: true,
-              fillColor: Colors.white,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(18),
-                borderSide: BorderSide.none,
-              ),
-            ),
-          ),
-        ),
+        ContactSearch(controller:search,onChange:()=>setState((){}),
+          count:filtered.length,title:'增員',lights:List.generate(3,(i)=>filtered.where((r)=>followUpLightFor(lastProgressFor(r),group:2).index==i).length)),
         Expanded(
             child: filtered.isEmpty
                 ? const Center(child: Text('目前沒有增員名單'))
@@ -2857,7 +2864,7 @@ class _RecruitmentPageState extends State<RecruitmentPage>
                             },
                             title: Row(children: [
                               followUpDot(
-                                  followUpLightFor(lastProgressFor(row)),
+                                  followUpLightFor(lastProgressFor(row),group:2),
                                   size: 10),
                               const SizedBox(width: 7),
                               Expanded(
@@ -3115,6 +3122,12 @@ class _RecruitmentDetailPageState extends State<RecruitmentDetailPage> {
                 child: Padding(
                     padding: const EdgeInsets.all(18),
                     child: Column(children: [
+                      OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                        Text('增員紀錄  ·  ${logs.length} 筆',style:const TextStyle(color:Colors.white70)),
+                        const SizedBox(height:6),
+                        Text(textOf(r['name']),style:const TextStyle(fontSize:22,fontWeight:FontWeight.w800)),
+                      ])),
+                      const SizedBox(height:12),
                       infoRow('手機', textOf(r['phone'])),
                       infoRow('LINE', textOf(r['line_id'])),
                       infoRow('生日', formatRocBirthday(r['birthday'])),
@@ -3142,6 +3155,7 @@ class _RecruitmentDetailPageState extends State<RecruitmentDetailPage> {
                     (latest, d) =>
                         latest == null || d.isAfter(latest) ? d : latest,
                   ),
+              group:2,
             ),
             FilledButton.icon(
                 onPressed: copyToCustomer,
@@ -3681,30 +3695,21 @@ FollowUpLight customerFollowUpLightFor(DateTime? lastUpdate) {
   final today = DateTime(now.year, now.month, now.day);
   final d = DateTime(lastUpdate.year, lastUpdate.month, lastUpdate.day);
   final days = today.difference(d).inDays;
-  if (days <= 30) return FollowUpLight.green;
-  if (days <= 40) return FollowUpLight.yellow;
+  if (days <= Preferences.values[0]) return FollowUpLight.green;
+  if (days <= Preferences.values[1]) return FollowUpLight.yellow;
   return FollowUpLight.red;
 }
 
-String customerFollowUpLabel(FollowUpLight light) {
-  switch (light) {
-    case FollowUpLight.green:
-      return '30天內有聯絡';
-    case FollowUpLight.yellow:
-      return '31–40天未聯絡';
-    case FollowUpLight.red:
-      return '41天以上未聯絡';
-  }
-}
+String customerFollowUpLabel(FollowUpLight light) => Preferences.label(0,light.index);
 
-FollowUpLight followUpLightFor(DateTime? lastUpdate) {
+FollowUpLight followUpLightFor(DateTime? lastUpdate,{int group=1}) {
   if (lastUpdate == null) return FollowUpLight.red;
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final d = DateTime(lastUpdate.year, lastUpdate.month, lastUpdate.day);
   final days = today.difference(d).inDays;
-  if (days <= 15) return FollowUpLight.green;
-  if (days <= 25) return FollowUpLight.yellow;
+  if (days <= Preferences.values[2*group]) return FollowUpLight.green;
+  if (days <= Preferences.values[2*group+1]) return FollowUpLight.yellow;
   return FollowUpLight.red;
 }
 
@@ -3719,16 +3724,7 @@ Color followUpColor(FollowUpLight light) {
   }
 }
 
-String followUpLabel(FollowUpLight light) {
-  switch (light) {
-    case FollowUpLight.red:
-      return '26天以上未更新';
-    case FollowUpLight.yellow:
-      return '16–25天未更新';
-    case FollowUpLight.green:
-      return '15天內有進度';
-  }
-}
+String followUpLabel(FollowUpLight light,{int group=1}) => Preferences.label(group,light.index);
 
 int followUpPriority(FollowUpLight light) {
   switch (light) {
@@ -3765,13 +3761,13 @@ Widget followUpDot(FollowUpLight light, {double size = 12}) {
   );
 }
 
-Widget followUpStatusCard(DateTime? lastUpdate) {
-  final light = followUpLightFor(lastUpdate);
+Widget followUpStatusCard(DateTime? lastUpdate,{int group=1}) {
+  final light = followUpLightFor(lastUpdate,group:group);
   return Card(
     child: ListTile(
       leading: followUpDot(light, size: 16),
       title: Text(
-        followUpLabel(light),
+        followUpLabel(light,group:group),
         style: TextStyle(
           color: followUpColor(light),
           fontWeight: FontWeight.w900,

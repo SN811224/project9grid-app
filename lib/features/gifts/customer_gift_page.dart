@@ -1,9 +1,12 @@
+import '../../core/preferences.dart';
+import '../../core/money.dart';
 import 'package:flutter/material.dart';
 
 import 'gift_repository.dart';
 
 class CustomerGiftPage extends StatefulWidget {
-  const CustomerGiftPage({super.key});
+  final String initialTier;
+  const CustomerGiftPage({super.key,this.initialTier='送禮進度'});
 
   @override
   State<CustomerGiftPage> createState() => _CustomerGiftPageState();
@@ -12,7 +15,9 @@ class CustomerGiftPage extends StatefulWidget {
 class _CustomerGiftPageState extends State<CustomerGiftPage> {
   final GiftRepository repo = GiftRepository();
 
-  String selectedFilter = '送禮進度';
+  late String selectedFilter = widget.initialTier;
+  String query='';
+  bool pendingOnly=false;
   bool loading = true;
   String? error;
 
@@ -49,8 +54,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
 
   Future<void> load() async {
     try {
-      final familyResult = await repo.familySummaries();
-      final deliveryResult = await repo.giftDeliveryMap('customer');
+      final (familyResult,deliveryResult)=await (repo.familySummaries(),repo.giftDeliveryMap('customer')).wait;
 
       familyResult.sort((a, b) {
         final tierCompare =
@@ -84,11 +88,10 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
   }
 
   List<FamilyGiftSummary> get filteredFamilies {
-    if (selectedFilter == '送禮進度') return families;
-
-    return families
-        .where((family) => family.tierName == selectedFilter)
-        .toList();
+    return families.where((family)=>
+      (selectedFilter=='送禮進度' || family.tierName==selectedFilter) &&
+      (!pendingOnly || !delivered(family.familyId)) &&
+      [family.familyName,...family.memberNames,family.primaryRecipient].join(' ').toLowerCase().contains(query)).toList();
   }
 
   bool delivered(String familyId) {
@@ -217,143 +220,17 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     final remaining = total - done;
     final progress = total == 0 ? 0.0 : done / total;
 
-    const tierOrder = ['黑鑽級', '白金級', '金級', '銀級'];
-
-    Widget tierRow(String tier) {
-      final tierFamilies =
-          families.where((family) => family.tierName == tier).toList();
-
-      final tierTotal = tierFamilies.length;
-      final tierDone =
-          tierFamilies.where((family) => delivered(family.familyId)).length;
-      final tierRemaining = tierTotal - tierDone;
-
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            Expanded(
-              flex: 3,
-              child: Text(
-                tier,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            Expanded(
-              flex: 2,
-              child: Text(
-                '共 $tierTotal 戶',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            Expanded(
-              flex: 2,
-              child: Text(
-                '已送 $tierDone',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            Expanded(
-              flex: 2,
-              child: Text(
-                '剩 $tierRemaining',
-                textAlign: TextAlign.end,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: tierRemaining == 0
-                      ? Colors.green.shade700
-                      : Colors.red.shade700,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '送禮進度',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '共 $total 戶',
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                Text(
-                  '已送 $done',
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(width: 20),
-                Text(
-                  '剩 $remaining',
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            LinearProgressIndicator(
-              value: progress,
-              minHeight: 10,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '${(progress * 100).round()}%',
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 20),
-            const Divider(),
-            const SizedBox(height: 8),
-            const Text(
-              '各級別送禮進度',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            const SizedBox(height: 8),
-            ...tierOrder.map(tierRow),
-          ],
-        ),
-      ),
-    );
+    return OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text('已送 $done / $total 戶  ·  待送 $remaining 戶',style:const TextStyle(fontWeight:FontWeight.w800,fontSize:18)),
+      const SizedBox(height:12),
+      LinearProgressIndicator(value:progress,minHeight:6,color:const Color(0xFF82E6D0),backgroundColor:Colors.white24),
+      const SizedBox(height:12),
+      for(final tier in tierNames.reversed)
+        Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Row(children:[
+          Expanded(child:Text(tier)),
+          Text('已送 ${families.where((f)=>f.tierName==tier && delivered(f.familyId)).length} / ${families.where((f)=>f.tierName==tier).length} 戶'),
+        ]))
+    ]));
   }
 
   Widget deliveryCard(FamilyGiftSummary family) {
@@ -390,7 +267,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(
-            '主要收禮人：${family.primaryRecipient}｜本次送禮：1 份',
+            '主要收禮人：${family.primaryRecipient}｜本次送禮：${family.giftQuantity} 份',
           ),
         ),
       ),
@@ -602,7 +479,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                         familyName: familyNameController.text,
                         customerIds: selectedIds.toList(),
                         primaryCustomerId: primaryId!,
-                        giftQuantity: 1,
+                        giftQuantity: family?.giftQuantity??1,
                       );
 
                       if (dialogContext.mounted) {
@@ -668,7 +545,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  '家庭成員：${family.memberCount} 人',
+                  '年繳  ${moneyText(family.annualPremium)} 元  ·  躉繳  ${moneyText(family.lumpSumTotal)} 元',
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
                   ),
@@ -678,8 +555,8 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                 const SizedBox(height: 6),
                 Text('主要收禮人：${family.primaryRecipient}'),
                 const SizedBox(height: 6),
-                const Text(
-                  '本次送禮：1 份',
+                Text(
+                  '本次送禮：${family.giftQuantity} 份',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                   ),
@@ -770,6 +647,9 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                 progressSummary(),
                 const SizedBox(height: 16),
               ],
+              TextField(onChanged:(v)=>setState(()=>query=v.trim().toLowerCase()),decoration:const InputDecoration(
+                prefixIcon:Icon(Icons.search),hintText:'搜尋家庭、成員或收禮人')),
+              Row(children:[Expanded(child:Text('共 ${visibleFamilies.length} 戶')),FilterChip(label:const Text('只看待送'),selected:pendingOnly,onSelected:(v)=>setState(()=>pendingOnly=v))]),
               if (visibleFamilies.isEmpty)
                 const Card(
                   child: Padding(

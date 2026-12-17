@@ -1,3 +1,5 @@
+import '../../core/money.dart';
+import '../../core/preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -115,45 +117,9 @@ class CustomerPoliciesPage extends StatefulWidget {
 class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
   final repo = Repo();
   List<Map<String, dynamic>> rows = [];
-  static const insurers = <String>[
-    '臺銀人壽',
-    '台灣人壽',
-    '保誠人壽',
-    '國泰人壽',
-    '凱基人壽',
-    '南山人壽',
-    '新光人壽',
-    '富邦人壽',
-    '三商美邦人壽',
-    '遠雄人壽',
-    '宏泰人壽',
-    '安聯人壽',
-    '中華郵政',
-    '全球人壽',
-    '元大人壽',
-    '第一金人壽',
-    '合作金庫人壽',
-    '安達國際人壽',
-    '友邦人壽',
-    '法國巴黎人壽',
-    '臺灣產物保險',
-    '兆豐產物保險',
-    '富邦產物保險',
-    '和泰產物保險',
-    '泰安產物保險',
-    '明台產物保險',
-    '南山產物保險',
-    '第一產物保險',
-    '旺旺友聯產物保險',
-    '新光產物保險',
-    '華南產物保險',
-    '國泰產物保險',
-    '新安東京海上產物保險',
-    '中國信託產物保險',
-    '美國國際產物保險',
-    '美商安達產物保險',
-    '法國巴黎產物保險'
-  ];
+  bool loading=true;
+  String? loadError;
+  int revision=0;
   String get customerId => widget.customer['id'].toString();
   @override
   void initState() {
@@ -162,32 +128,21 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
   }
 
   Future<void> load() async {
-    final all = await repo.policies();
-    if (mounted)
-      setState(() => rows = all
-          .where((e) => e['customer_id']?.toString() == customerId)
-          .toList());
+    final request=++revision;
+    try{
+      final data=await repo.customerPolicies(customerId);
+      if(mounted && request==revision)setState((){
+        rows=data.where((p)=>textOf(p['insurer']).contains('安聯')).toList();
+        loading=false;loadError=null;
+      });
+    }catch(_){if(mounted && request==revision)setState((){loading=false;loadError='保單讀取失敗，請點此重試';});}
   }
-
-  String premiumLabel(String f) => f == '半年繳'
-      ? '半年繳保費'
-      : f == '季繳'
-          ? '季繳保費'
-          : f == '月繳'
-              ? '月繳保費'
-              : '年繳保費';
-  double annualized(double a, String f) => f == '半年繳'
-      ? a * 2
-      : f == '季繳'
-          ? a * 4
-          : f == '月繳'
-              ? a * 12
-              : a;
+  String premiumLabel(String f)=>'${f}保費';
+  List<Map<String,dynamic>> attached(Map row)=>(row['policy_riders'] as List).cast<Map<String,dynamic>>();
 
   Future<void> edit([Map<String, dynamic>? row]) async {
     final product = TextEditingController(text: textOf(row?['product_name']));
-    String? insurer =
-        textOf(row?['insurer']).isEmpty ? null : textOf(row?['insurer']);
+    const insurer='安聯人壽';
     String frequency = textOf(row?['payment_frequency']).isNotEmpty
         ? textOf(row?['payment_frequency'])
         : (textOf(row?['payment_method']).isNotEmpty
@@ -219,12 +174,11 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
     final notes = TextEditingController(text: textOf(row?['notes']));
     bool ridersContinue = row?['riders_continue_after_maturity'] == true;
 
-    final existingRiders = row == null
-        ? <Map<String, dynamic>>[]
-        : await repo.policyRiders(row['id'].toString());
+    final existingRiders=row==null?<Map<String,dynamic>>[]:attached(row);
     final riderForms = <Map<String, dynamic>>[];
     for (final r in existingRiders) {
       riderForms.add({
+        'id':r['id'],
         'name': TextEditingController(text: textOf(r['name'])),
         'coverage': TextEditingController(text: textOf(r['coverage_amount'])),
         'frequency': textOf(r['payment_frequency']).isEmpty
@@ -237,12 +191,79 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
       });
     }
 
+    String? policyId=row?['id']?.toString();
+    bool busy=false;
+    String? error;
+    Future<void> save(BuildContext context,StateSetter redraw) async {
+      if(busy)return;
+      final rate=currencyCode=='TWD'?1.0:moneyInput(exchangeRate.text);
+      final amount=moneyInput(premium.text);
+      void warn(String msg)=>redraw(()=>error=msg);
+      if(product.text.trim().isEmpty){warn('請填寫商品名稱');return;}
+      if(rate==null || rate<=0 || (currencyCode=='USD' && rate<=1)){warn('請填寫每 1 $currencyCode 可換得的新台幣金額');return;}
+      if(amount==null || (coverage.text.trim().isNotEmpty && moneyInput(coverage.text)==null)){warn('請檢查主約保費及保額，金額不可為負數');return;}
+      final riders=<Map<String,dynamic>>[];
+      for(final r in riderForms){
+        String v(String key)=>(r[key] as TextEditingController).text.trim();
+        final ra=moneyInput(v('premium'));
+        if(v('name').isEmpty || ra==null || (v('coverage').isNotEmpty && moneyInput(v('coverage'))==null)){
+          warn('請檢查每筆附約的名稱、保費和保額。免繳保費請填 0');return;
+        }
+        riders.add({
+          if(r['id']!=null)'id':r['id'],
+          'name':v('name'),'coverage_amount':numOf(v('coverage')),
+          'payment_frequency':r['frequency'],
+          ...premiumValues(ra,r['frequency'] as String,currencyCode,rate),
+          'payment_term':blank(v('paymentTerm')),'maturity_date':blank(v('maturity')),'notes':blank(v('notes')),
+        });
+      }
+      final values=<String,dynamic>{
+        'customer_id':customerId,'product_name':product.text.trim(),'insurer':insurer,
+        'payment_frequency':frequency,'payment_method':frequency,'policy_status':policyStatus,
+        ...premiumValues(amount,frequency,currencyCode,rate),
+        'coverage_amount':numOf(coverage.text),'effective_date':blank(effective.text),
+        'maturity_date':blank(maturity.text),'riders_continue_after_maturity':ridersContinue,'notes':blank(notes.text)
+      };
+      redraw((){busy=true;error=null;});
+      bool masterSaved=false;
+      try{
+        if(policyId==null){
+          final created=await repo.insertReturning('policies',values);
+          policyId=textOf(created['id']);
+        }else{
+          await repo.client.from('policies').update(values).eq('id',policyId!).eq('user_id',repo.uid).select('id').single();
+        }
+        masterSaved=true;
+        final keep=<String>{};
+        for(int i=0;i<riders.length;i++){
+          final data={...riders[i],'policy_id':policyId!};
+          final id=data.remove('id');
+          if(id==null){
+            final saved=await repo.insertReturning('policy_riders',data);
+            riderForms[i]['id']=saved['id'];
+          }else{
+            await repo.client.from('policy_riders').update(data).eq('id',id).eq('policy_id',policyId!).eq('user_id',repo.uid).select('id').single();
+          }
+          keep.add(textOf(riderForms[i]['id']));
+        }
+        final removed=existingRiders.map((r)=>textOf(r['id'])).where((id)=>!keep.contains(id)).toList();
+        if(removed.isNotEmpty)await repo.client.from('policy_riders').delete()
+          .eq('user_id',repo.uid).eq('policy_id',policyId!).inFilter('id',removed);
+        Repo.changes++;
+        if(context.mounted)Navigator.pop(context,true);
+      }catch(_){
+        if(context.mounted)redraw((){
+          busy=false;error=masterSaved?'主約已儲存，附約未全部完成。請檢查金額及日期後重試。':'無法確認儲存結果，請檢查連線、金額及日期。';
+        });
+      }
+    }
     final saved = await showModalBottomSheet<bool>(
+        isDismissible:false,enableDrag:false,
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
         builder: (context) => StatefulBuilder(
-            builder: (context, setSheet) => Padding(
+            builder: (context, setSheet) => PopScope(canPop:!busy,child:AbsorbPointer(absorbing:busy,child:Padding(
                 padding: EdgeInsets.fromLTRB(
                     20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
                 child: SingleChildScrollView(
@@ -263,22 +284,10 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                           riderForms.isNotEmpty,
                     )
                   else
-                    Text('編輯保單｜${textOf(widget.customer['name'])}',
-                        style: const TextStyle(
-                            fontSize: 22, fontWeight: FontWeight.w900)),
+                    addModalHeader(context,'編輯保單',()=>true),
                   const SizedBox(height: 18),
                   field(product, '主約 / 商品名稱 *'),
-                  DropdownButtonFormField<String>(
-                      initialValue: insurer,
-                      hint: const Text('請選擇保險公司'),
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                          labelText: '保險公司', border: OutlineInputBorder()),
-                      items: insurers
-                          .map(
-                              (e) => DropdownMenuItem(value: e, child: Text(e)))
-                          .toList(),
-                      onChanged: (v) => setSheet(() => insurer = v)),
+                  const ListTile(leading:Icon(Icons.verified_outlined),title:Text('安聯人壽'),subtitle:Text('附約沿用主約幣別及匯率')),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: currencyCode,
@@ -297,10 +306,8 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     onChanged: (v) {
                       if (v == null) return;
                       setSheet(() {
-                        currencyCode = v;
-                        if (v == 'TWD') {
-                          exchangeRate.text = '1';
-                        }
+                        if(currencyCode!=v)exchangeRate.text=v=='TWD'?'1':'';
+                        currencyCode=v;
                       });
                     },
                   ),
@@ -352,9 +359,16 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     },
                   ),
                   const SizedBox(height: 12),
-                  field(premium, premiumLabel(frequency),
-                      keyboardType: TextInputType.number),
-                  field(coverage, '主約保額', keyboardType: TextInputType.number),
+                  field(premium, '${premiumLabel(frequency)}（$currencyCode）',
+                      keyboardType: const TextInputType.numberWithOptions(decimal:true)),
+                  AnimatedBuilder(animation:Listenable.merge([premium,exchangeRate]),builder:(_,child){
+                    final rate=currencyCode=='TWD'?1.0:numOf(exchangeRate.text);
+                    final n=multiplier(frequency);
+                    return Padding(padding:const EdgeInsets.only(bottom:12),child:OceanPanel(child:
+                      Text(rate<=0 || (currencyCode=='USD' && rate<=1)?'請先輸入匯率':
+                      '主約${n==0?'躉繳':'年繳換算'}  NTD ${moneyText(numOf(premium.text)*rate*(n==0?1:n))}')));
+                  }),
+                  field(coverage, '主約保額（$currencyCode）', keyboardType: const TextInputType.numberWithOptions(decimal:true)),
                   field(effective, '生效日（YYYY-MM-DD）'),
                   field(maturity, '主約滿期日（YYYY-MM-DD）'),
                   SwitchListTile(
@@ -408,7 +422,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             field(r['name'] as TextEditingController, '附約名稱 *'),
                             field(
                                 r['coverage'] as TextEditingController, '附約保額',
-                                keyboardType: TextInputType.number),
+                                keyboardType: const TextInputType.numberWithOptions(decimal:true)),
                             DropdownButtonFormField<String>(
                                 initialValue: rf,
                                 decoration: const InputDecoration(
@@ -425,7 +439,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             const SizedBox(height: 12),
                             field(r['premium'] as TextEditingController,
                                 premiumLabel(r['frequency'] as String),
-                                keyboardType: TextInputType.number),
+                                keyboardType: const TextInputType.numberWithOptions(decimal:true)),
                             field(r['paymentTerm'] as TextEditingController,
                                 '附約繳費年期 / 說明'),
                             field(r['maturity'] as TextEditingController,
@@ -436,119 +450,40 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     );
                   }),
                   const SizedBox(height: 8),
-                  FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('儲存保單')),
-                ])))));
-
-    if (saved != true || product.text.trim().isEmpty || insurer == null) return;
-    final amount = double.tryParse(premium.text) ?? 0;
-
-    final rate =
-        currencyCode == 'TWD' ? 1.0 : (double.tryParse(exchangeRate.text) ?? 0);
-
-    if (currencyCode != 'TWD' && rate <= 0) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('請輸入正確的外幣匯率')),
-        );
-      }
-      return;
-    }
-
-    final premiumTwd = amount * rate;
-
-    final annualOriginal =
-        frequency == '躉繳' ? 0.0 : annualized(amount, frequency);
-
-    final annualTwd =
-        frequency == '躉繳' ? 0.0 : annualized(premiumTwd, frequency);
-
-    final lumpSumTwd = frequency == '躉繳' ? premiumTwd : 0.0;
-
-    final values = {
-      'customer_id': customerId,
-      'product_name': product.text.trim(),
-      'insurer': insurer,
-      'payment_frequency': frequency,
-      'payment_method': frequency,
-      'policy_status': policyStatus,
-      'currency_code': currencyCode,
-      'exchange_rate': rate,
-      'premium_amount': amount,
-      'premium_twd': premiumTwd,
-      'annual_premium': annualOriginal,
-      'annual_premium_twd': annualTwd,
-      'lump_sum_twd': lumpSumTwd,
-      'coverage_amount': double.tryParse(coverage.text) ?? 0,
-      'effective_date': blank(effective.text),
-      'maturity_date': blank(maturity.text),
-      'riders_continue_after_maturity': ridersContinue,
-      'notes': blank(notes.text)
-    };
-    String policyId;
-    if (row == null) {
-      final created = await repo.insertReturning('policies', values);
-      policyId = created['id'].toString();
-    } else {
-      policyId = row['id'].toString();
-      await repo.update('policies', policyId, values);
-    }
-
-    final riders = <Map<String, dynamic>>[];
-    for (final r in riderForms) {
-      final name = (r['name'] as TextEditingController).text.trim();
-      if (name.isEmpty) continue;
-      final rf = r['frequency'] as String;
-      final ra =
-          double.tryParse((r['premium'] as TextEditingController).text) ?? 0;
-      riders.add({
-        'name': name,
-        'coverage_amount':
-            double.tryParse((r['coverage'] as TextEditingController).text) ?? 0,
-        'payment_frequency': rf,
-        'premium_amount': ra,
-        'annual_premium': annualized(ra, rf),
-        'payment_term': blank((r['paymentTerm'] as TextEditingController).text),
-        'maturity_date': blank((r['maturity'] as TextEditingController).text),
-        'notes': blank((r['notes'] as TextEditingController).text),
-      });
-    }
-    await repo.replacePolicyRiders(policyId, riders);
-    await load();
+                  if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+                  FilledButton(onPressed:busy?null:()=>save(context,setSheet),child:Text(busy?'儲存中…':'儲存保單')),
+                ])))))));
+    if((saved==true || policyId!=null) && mounted)await load();
   }
 
   @override
   Widget build(BuildContext context) {
-    final currency = NumberFormat.decimalPattern('zh_TW');
+    final sum=totals(rows,rows.expand((r)=>attached(r)));
     return Scaffold(
         appBar: AppBar(title: Text('${textOf(widget.customer['name'])}｜保單')),
         floatingActionButton: FloatingActionButton.extended(
             onPressed: () => edit(),
             icon: const Icon(Icons.add),
             label: const Text('新增保單')),
-        body: rows.isEmpty
+        body: loading?const Center(child:CircularProgressIndicator()):
+          loadError!=null?Center(child:TextButton(onPressed:load,child:Text(loadError!))):rows.isEmpty
             ? const Center(child: Text('這位客戶尚無保單'))
             : RefreshIndicator(
                 onRefresh: load,
                 child: ListView.separated(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-                    itemCount: rows.length,
+                    itemCount: rows.length+1,
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
-                      final row = rows[index];
-                      final f = textOf(row['payment_frequency']).isNotEmpty
-                          ? textOf(row['payment_frequency'])
-                          : textOf(row['payment_method']);
-                      final a = double.tryParse(
-                              textOf(row['premium_amount']).isNotEmpty
-                                  ? textOf(row['premium_amount'])
-                                  : textOf(row['annual_premium'])) ??
-                          0;
-                      return FutureBuilder<List<Map<String, dynamic>>>(
-                          future: repo.policyRiders(row['id'].toString()),
-                          builder: (context, snap) {
-                            final riderCount = snap.data?.length ?? 0;
+                      if(index==0)return OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                        const Text('安聯人壽  ·  有效主附約合計'),
+                        const SizedBox(height:8),
+                        Text('年繳  NTD ${moneyText(sum.$1)}',style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
+                        Text('躉繳  NTD ${moneyText(sum.$2)}',style:const TextStyle(fontSize:17)),
+                      ]));
+                      final row=rows[index-1];
+                      final f=frequencyOf(row),code=textOf(row['currency_code']).isEmpty?'TWD':textOf(row['currency_code']);
+                      final riderCount=attached(row).length;
                             return Card(
                                 child: ListTile(
                                     onTap: () => edit(row),
@@ -560,8 +495,9 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                             fontWeight: FontWeight.w900)),
                                     subtitle: Text([
                                       textOf(row['insurer']),
-                                      f,
-                                      '${premiumLabel(f)} ${currency.format(a)} 元',
+                                      '${premiumLabel(f)}  $code ${moneyText(amountOf(row))}',
+                                      if(code!='TWD')'匯率 ${row['exchange_rate']}  ·  主約${f=='躉繳'?'躉繳':'年繳'} NTD ${moneyText(twdOf(row))}',
+                                      textOf(row['policy_status']),
                                       textOf(row['maturity_date']).isEmpty
                                           ? ''
                                           : '主約滿期 ${textOf(row['maturity_date'])}',
@@ -587,7 +523,6 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                                   value: 'delete',
                                                   child: Text('刪除'))
                                             ])));
-                          });
                     })));
   }
 }

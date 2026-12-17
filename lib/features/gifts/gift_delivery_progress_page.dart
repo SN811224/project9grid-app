@@ -1,3 +1,4 @@
+import '../../core/preferences.dart';
 import 'package:flutter/material.dart';
 
 import 'gift_repository.dart';
@@ -20,6 +21,8 @@ class GiftDeliveryProgressPage extends StatefulWidget {
 class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
   final GiftRepository repo = GiftRepository();
 
+  String query='';
+  bool pendingOnly=false;
   bool loading = true;
   String? error;
 
@@ -43,12 +46,9 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
     }
 
     try {
-      final loadedPeople = isCustomer
-          ? await repo.customerGiftRecipients()
-          : await repo.prospectGiftRecipients();
-
-      final loadedRecords = await repo.giftDeliveryMap(widget.personType);
-
+      final (loadedPeople,loadedRecords)=await (
+        isCustomer?repo.customerGiftRecipients():repo.prospectGiftRecipients(),
+        repo.giftDeliveryMap(widget.personType)).wait;
       if (!mounted) return;
 
       setState(() {
@@ -193,6 +193,8 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
 
   @override
   Widget build(BuildContext context) {
+    final visible=people.where((p)=>(!pendingOnly || !delivered(p['person_id'].toString())) &&
+        p['name'].toString().toLowerCase().contains(query)).toList();
     final total = people.length;
     final done = deliveredCount;
     final progress = total == 0 ? 0.0 : done / total;
@@ -223,40 +225,15 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
           children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '送禮進度',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '已送 $done / $total',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    LinearProgressIndicator(
-                      value: progress,
-                      minHeight: 10,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    const SizedBox(height: 8),
-                    Text('${(progress * 100).round()}%'),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
+            OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('已送 $done / $total 人  ·  待送 ${total-done} 人',style:const TextStyle(fontSize:18,fontWeight:FontWeight.w800)),
+              const SizedBox(height:12),
+              LinearProgressIndicator(value:progress,minHeight:7,color:const Color(0xFF82E6D0),backgroundColor:Colors.white24),
+            ])),
+            const SizedBox(height:14),
+            TextField(decoration:const InputDecoration(hintText:'搜尋姓名',prefixIcon:Icon(Icons.search)),
+              onChanged:(v)=>setState(()=>query=v.trim().toLowerCase())),
+            Row(children:[Expanded(child:Text('共 ${visible.length} 人')),FilterChip(label:const Text('只看待送'),selected:pendingOnly,onSelected:(v)=>setState(()=>pendingOnly=v))]),
             if (loading)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 60),
@@ -269,7 +246,7 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
                   child: Text('資料讀取失敗\n$error'),
                 ),
               )
-            else if (people.isEmpty)
+            else if (visible.isEmpty)
               const Card(
                 child: Padding(
                   padding: EdgeInsets.all(24),
@@ -282,7 +259,7 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
                 ),
               )
             else
-              ...people.map((person) {
+              ...visible.map((person) {
                 final id = person['person_id']?.toString() ?? '';
                 final name = person['name']?.toString() ?? '未命名';
                 final isDelivered = delivered(id);

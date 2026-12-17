@@ -1,3 +1,4 @@
+import '../preferences.dart';
 import 'package:flutter/material.dart';
 
 enum FollowUpLight { red, yellow, green }
@@ -19,27 +20,14 @@ FollowUpLight customerFollowUpLightFor(DateTime? lastUpdate) {
 
   final days = today.difference(date).inDays;
 
-  if (days <= 30) return FollowUpLight.green;
-  if (days <= 40) return FollowUpLight.yellow;
+  if (days <= Preferences.values[0]) return FollowUpLight.green;
+  if (days <= Preferences.values[1]) return FollowUpLight.yellow;
   return FollowUpLight.red;
 }
 
-String customerFollowUpLabel(FollowUpLight light) {
-  switch (light) {
-    case FollowUpLight.green:
-      return '30天內有聯絡';
-    case FollowUpLight.yellow:
-      return '31–40天未聯絡';
-    case FollowUpLight.red:
-      return '41天以上未聯絡';
-  }
-}
+String customerFollowUpLabel(FollowUpLight light) => Preferences.label(0,light.index);
 
-/// 經營／增員燈號
-/// 綠：15天內
-/// 黃：16～25天
-/// 紅：26天以上
-FollowUpLight followUpLightFor(DateTime? lastUpdate) {
+FollowUpLight followUpLightFor(DateTime? lastUpdate,{int group=1}) {
   if (lastUpdate == null) return FollowUpLight.red;
 
   final now = DateTime.now();
@@ -52,8 +40,8 @@ FollowUpLight followUpLightFor(DateTime? lastUpdate) {
 
   final days = today.difference(date).inDays;
 
-  if (days <= 15) return FollowUpLight.green;
-  if (days <= 25) return FollowUpLight.yellow;
+  if (days <= Preferences.values[2*group]) return FollowUpLight.green;
+  if (days <= Preferences.values[2*group+1]) return FollowUpLight.yellow;
   return FollowUpLight.red;
 }
 
@@ -68,16 +56,7 @@ Color followUpColor(FollowUpLight light) {
   }
 }
 
-String followUpLabel(FollowUpLight light) {
-  switch (light) {
-    case FollowUpLight.red:
-      return '26天以上未更新';
-    case FollowUpLight.yellow:
-      return '16–25天未更新';
-    case FollowUpLight.green:
-      return '15天內有更新';
-  }
-}
+String followUpLabel(FollowUpLight light,{int group=1}) => Preferences.label(group,light.index);
 
 int followUpPriority(FollowUpLight light) {
   switch (light) {

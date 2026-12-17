@@ -1,3 +1,4 @@
+import '../../core/preferences.dart';
 import 'package:flutter/material.dart';
 import '../../core/utils/text_utils.dart';
 import '../../core/data/repo.dart';
@@ -465,7 +466,11 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
                             alignment: Alignment.topCenter,
                             child: SizedBox(
                               width: maxWidth,
-                              child: TextField(
+                              child: OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                                Text('推薦網絡  ·  ${descendantCount(displayRoot!)} 人',style:const TextStyle(fontWeight:FontWeight.w800,fontSize:18)),
+                                const SizedBox(height:12),
+                                TextField(
+                                style:const TextStyle(color:ink),
                                 controller: search,
                                 onChanged: (_) => setState(() {}),
                                 decoration: InputDecoration(
@@ -484,7 +489,7 @@ class _ReferralTreePageState extends State<ReferralTreePage> {
                                     borderRadius: BorderRadius.circular(14),
                                   ),
                                 ),
-                              ),
+                              )])),
                             ),
                           ),
                           const SizedBox(height: 12),

@@ -1,3 +1,5 @@
+import '../../core/preferences.dart';
+import '../../core/money.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/data/repo.dart';
@@ -36,7 +38,10 @@ class _CustomersPageState extends State<CustomersPage>
     load();
   }
 
+  DateTime? loadedAt;
+  int seen=-1;
   void _onTab() {
+    if (seen==Repo.changes && loadedAt!=null && DateTime.now().difference(loadedAt!).inSeconds<30) return;
     if (mounted && shellIndexNotifier.value == 1) load();
   }
 
@@ -49,8 +54,9 @@ class _CustomersPageState extends State<CustomersPage>
 
   Future<void> load() async {
     final request = ++revision;
+    final version=Repo.changes;
     try {
-      final data = await Future.wait([repo.list('customers'),repo.list('follow_logs')]);
+      final data = await Future.wait([repo.list('customers'),repo.dates('follow_logs','customer_id,contacted_at,created_at')]);
       if (!mounted || revision != request) return;
       final dates = <String, DateTime>{};
       for (final entry in data[1]) {
@@ -59,6 +65,7 @@ class _CustomersPageState extends State<CustomersPage>
         if (date != null && (dates[key] == null || date.isAfter(dates[key]!))) dates[key] = date;
       }
       setState(() {
+        seen=version; loadedAt=DateTime.now();
         rows = data[0];
         latestDates = dates;
         loading = false;
@@ -132,7 +139,7 @@ class _CustomersPageState extends State<CustomersPage>
                 field(family, '家庭狀況'),
                 field(
                   premium,
-                  '年繳保費',
+                  '手動年繳備註（不列入保單加總）',
                   keyboardType: TextInputType.number,
                 ),
                 field(notes, '備註', maxLines: 3),
@@ -250,30 +257,9 @@ class _CustomersPageState extends State<CustomersPage>
       ),
       body: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-            decoration: const BoxDecoration(
-              color: Color(0xFF1A237E),
-              borderRadius: BorderRadius.vertical(
-                bottom: Radius.circular(34),
-              ),
-            ),
-            child: TextField(
-              controller: search,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                hintText: '搜尋姓名、手機、職業或公司',
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(18),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-          ),
-          Expanded(
+          ContactSearch(controller:search,onChange:()=>setState((){}),
+          count:filtered.length,title:'成交',lights:List.generate(3,(i)=>filtered.where((r)=>customerFollowUpLightFor(lastCustomerProgress(r)).index==i).length)),
+        Expanded(
             child: loading
                 ? const Center(child: CircularProgressIndicator())
                 : filtered.isEmpty
@@ -390,233 +376,111 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
     load();
   }
 
+  int detailRevision=0;
+  bool detailReady=false;
+  String? detailError;
+  double syncedAnnualPremiumTwd=0, syncedLumpSumTwd=0;
+  Future<List<Map<String,dynamic>>> history() async {
+    var id=textOf(widget.customer['source_prospect_id']);
+    if(id.isEmpty){
+      final match=await repo.client.from('prospects').select('id').eq('user_id',repo.uid)
+          .eq('converted_customer_id',customerId).limit(2);
+      if(match.length==1)id=textOf(match.first['id']);
+    }
+    if(id.isEmpty && textOf(widget.customer['source_contact_id']).isNotEmpty){
+      final p=await repo.prospectBySourceContact(textOf(widget.customer['source_contact_id']));
+      id=textOf(p?['id']);
+    }
+    if(id.isEmpty)return [];
+    final list=await repo.engagementLogs(id);
+    list.sort((a,b)=>textOf(b['created_at']).compareTo(textOf(a['created_at'])));
+    return list;
+  }
   Future<void> load() async {
-    final allContacts = await repo.list('contacts');
-    final allPolicies = await repo.policies();
-    final allPolicyRiders = await repo.list('policy_riders');
-    final allLogs = await repo.followLogs(customerId);
-    final sourceProspectId = textOf(widget.customer['source_prospect_id']);
-    final oldEngagement = sourceProspectId.isEmpty
-        ? <Map<String, dynamic>>[]
-        : await repo.engagementLogs(sourceProspectId);
-    if (!mounted) return;
-    setState(() {
-      contacts = allContacts
-          .where((e) => e['customer_id']?.toString() == customerId)
-          .toList();
-      policies = allPolicies
-          .where((e) => e['customer_id']?.toString() == customerId)
-          .toList();
-
-      final policyIds = policies
-          .map((e) => e['id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toSet();
-
-      policyRiders = allPolicyRiders
-          .where(
-            (e) => policyIds.contains(
-              e['policy_id']?.toString() ?? '',
-            ),
-          )
-          .toList();
-
-      logs = allLogs;
-      engagementHistory = oldEngagement;
-    });
-  }
-
-  double premiumNumber(dynamic value) {
-    if (value is num) return value.toDouble();
-    return double.tryParse(value?.toString() ?? '') ?? 0;
-  }
-
-  double annualizePremium(double amount, String frequency) {
-    switch (frequency) {
-      case '半年繳':
-        return amount * 2;
-      case '季繳':
-        return amount * 4;
-      case '月繳':
-        return amount * 12;
-      case '躉繳':
-        return 0;
-      default:
-        return amount;
+    final request=++detailRevision;
+    try {
+      final data=await Future.wait<List<Map<String,dynamic>>>([
+        repo.client.from('contacts').select('name,category,status').eq('user_id',repo.uid).eq('customer_id',customerId),
+        repo.customerPolicies(customerId),repo.followLogs(customerId),history(),
+      ]);
+      if(!mounted || request!=detailRevision)return;
+      final riders=data[1].expand((p)=>(p['policy_riders'] as List).cast<Map<String,dynamic>>()).toList();
+      final sums=totals(data[1],riders);
+      setState((){
+        contacts=data[0];policies=data[1].where((p)=>textOf(p['insurer']).contains('安聯')).toList();policyRiders=riders;logs=data[2];engagementHistory=data[3];
+        syncedAnnualPremiumTwd=sums.$1;syncedLumpSumTwd=sums.$2;
+        detailReady=true;detailError=null;
+      });
+    }catch(_){
+      if(mounted && request==detailRevision)setState(()=>detailError='客戶資料讀取失敗，請重新整理');
     }
   }
+  String formatPremiumTwd(double value)=> 'NTD ${moneyText(value)}';
 
-  bool isActivePolicy(Map<String, dynamic> policy) {
-    final status = policy['policy_status']?.toString().trim() ?? '';
-    return status.isEmpty || status == '有效';
+  Future<void> editEarlier(Map<String,dynamic> row) async {
+    final initial=formatDateOnly(row['engaged_on']??row['engaged_at']);
+    final date=TextEditingController(text:initial);
+    final note=TextEditingController(text:textOf(row['status_note']));
+    final content=TextEditingController(text:textOf(row['content']));
+    bool busy=false;
+    String? error;
+    final ok=await showModalBottomSheet<bool>(
+      context:context,isScrollControlled:true,useSafeArea:true,isDismissible:false,enableDrag:false,
+      builder:(context)=>StatefulBuilder(builder:(context,redraw){
+        Future<void> save() async {
+          if(busy)return;
+          final raw=date.text.trim().replaceAll('/','-').replaceAll('.','-');
+          DateTime? day;
+          try{day=DateFormat('yyyy-MM-dd').parseStrict(raw);}catch(_){}
+          if(day==null || content.text.trim().isEmpty){
+            redraw(()=>error=day==null?'請輸入正確的西元日期 YYYY-MM-DD':'請填寫經營內容');
+            return;
+          }
+          redraw((){busy=true;error=null;});
+          try{
+            final old=DateTime.tryParse(textOf(row['engaged_at']))?.toLocal();
+            final time=DateTime(day.year,day.month,day.day,old?.hour??12,old?.minute??0,old?.second??0);
+            await repo.client.from('engagement_logs').update({
+              'engaged_on':DateFormat('yyyy-MM-dd').format(day),
+              if(date.text!=initial)'engaged_at':time.toUtc().toIso8601String(),
+              'status_note':note.text.trim().isEmpty?null:note.text.trim(),'content':content.text.trim(),
+            }).eq('id',row['id']).eq('user_id',repo.uid).eq('prospect_id',row['prospect_id']).select('id').single();
+            Repo.changes++;
+            if(context.mounted) Navigator.pop(context,true);
+          }catch(_){if(context.mounted)redraw((){busy=false;error='未能儲存，請檢查連線再試';});}
+        }
+        return PopScope(canPop:!busy,child:AbsorbPointer(absorbing:busy,child:SingleChildScrollView(
+          padding:EdgeInsets.fromLTRB(18,16,18,MediaQuery.of(context).viewInsets.bottom+24),
+          child:Column(children:[
+            addModalHeader(context,'成交前經營紀錄',()=>date.text!=initial || note.text!=textOf(row['status_note']) || content.text!=textOf(row['content'])),
+            const SizedBox(height:14),field(date,'經營日期（YYYY-MM-DD）'),
+            TextField(controller:note,minLines:1,maxLines:null,decoration:const InputDecoration(labelText:'目前經營狀況')),
+            const SizedBox(height:14),
+            TextField(controller:content,minLines:5,maxLines:null,decoration:const InputDecoration(labelText:'完整經營內容',alignLabelWithHint:true)),
+            if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+            const SizedBox(height:14),SizedBox(width:double.infinity,child:FilledButton(onPressed:busy?null:save,child:Text(busy?'儲存中…':'儲存修改'))),
+          ]))));
+      }));
+    if(ok==true && mounted)await load();
   }
-
-  double get syncedAnnualPremiumTwd {
-    double total = 0;
-
-    final activePolicyIds = <String>{};
-
-    for (final policy in policies) {
-      if (!isActivePolicy(policy)) continue;
-
-      final policyId = policy['id']?.toString() ?? '';
-      if (policyId.isNotEmpty) {
-        activePolicyIds.add(policyId);
-      }
-
-      final frequency =
-          policy['payment_frequency']?.toString().trim().isNotEmpty == true
-              ? policy['payment_frequency'].toString()
-              : '年繳';
-
-      if (frequency == '躉繳') continue;
-
-      final storedTwd = premiumNumber(
-        policy['annual_premium_twd'],
-      );
-
-      if (storedTwd > 0) {
-        total += storedTwd;
-        continue;
-      }
-
-      final amount = premiumNumber(
-        policy['premium_amount'],
-      );
-
-      final rate = premiumNumber(
-                policy['exchange_rate'],
-              ) >
-              0
-          ? premiumNumber(policy['exchange_rate'])
-          : 1.0;
-
-      total += annualizePremium(
-        amount * rate,
-        frequency,
-      );
-    }
-
-    for (final rider in policyRiders) {
-      final policyId = rider['policy_id']?.toString() ?? '';
-
-      if (!activePolicyIds.contains(policyId)) {
-        continue;
-      }
-
-      final frequency =
-          rider['payment_frequency']?.toString().trim().isNotEmpty == true
-              ? rider['payment_frequency'].toString()
-              : '年繳';
-
-      if (frequency == '躉繳') continue;
-
-      final storedTwd = premiumNumber(
-        rider['annual_premium_twd'],
-      );
-
-      if (storedTwd > 0) {
-        total += storedTwd;
-        continue;
-      }
-
-      final amount = premiumNumber(
-        rider['premium_amount'],
-      );
-
-      final rate = premiumNumber(
-                rider['exchange_rate'],
-              ) >
-              0
-          ? premiumNumber(rider['exchange_rate'])
-          : 1.0;
-
-      total += annualizePremium(
-        amount * rate,
-        frequency,
-      );
-    }
-
-    return total;
-  }
-
-  double get syncedLumpSumTwd {
-    double total = 0;
-
-    final activePolicyIds = <String>{};
-
-    for (final policy in policies) {
-      if (!isActivePolicy(policy)) continue;
-
-      final policyId = policy['id']?.toString() ?? '';
-      if (policyId.isNotEmpty) {
-        activePolicyIds.add(policyId);
-      }
-
-      final frequency =
-          policy['payment_frequency']?.toString().trim().isNotEmpty == true
-              ? policy['payment_frequency'].toString()
-              : '年繳';
-
-      if (frequency != '躉繳') continue;
-
-      final storedTwd = premiumNumber(policy['lump_sum_twd']);
-
-      if (storedTwd > 0) {
-        total += storedTwd;
-        continue;
-      }
-
-      final amount = premiumNumber(policy['premium_amount']);
-
-      final rate = premiumNumber(
-                policy['exchange_rate'],
-              ) >
-              0
-          ? premiumNumber(policy['exchange_rate'])
-          : 1.0;
-
-      total += amount * rate;
-    }
-
-    for (final rider in policyRiders) {
-      final policyId = rider['policy_id']?.toString() ?? '';
-
-      if (!activePolicyIds.contains(policyId)) {
-        continue;
-      }
-
-      final frequency =
-          rider['payment_frequency']?.toString().trim().isNotEmpty == true
-              ? rider['payment_frequency'].toString()
-              : '年繳';
-
-      if (frequency != '躉繳') continue;
-
-      final storedTwd = premiumNumber(rider['lump_sum_twd']);
-
-      if (storedTwd > 0) {
-        total += storedTwd;
-        continue;
-      }
-
-      final amount = premiumNumber(rider['premium_amount']);
-
-      final rate = premiumNumber(
-                rider['exchange_rate'],
-              ) >
-              0
-          ? premiumNumber(rider['exchange_rate'])
-          : 1.0;
-
-      total += amount * rate;
-    }
-
-    return total;
-  }
-
-  String formatPremiumTwd(double value) {
-    return 'NT\$${NumberFormat.decimalPattern('zh_TW').format(value.round())}';
+  Widget recordTile(Map<String,dynamic> row,{required bool earlier,Widget? menu}){
+    final title= textOf(row[earlier?'content':'summary']).replaceAll(RegExp(r'\s+'),' ');
+    final label=[formatDateOnly(earlier?(row['engaged_on']??row['engaged_at']):row['contacted_at']),
+        textOf(row[earlier?'status_note':'channel'])].where((x)=>x.isNotEmpty).join('  ·  ');
+    return SizedBox(height:46+MediaQuery.textScalerOf(context).scale(16)*4,
+      child:Card(child:InkWell(borderRadius:BorderRadius.circular(18),
+        onTap:()=>earlier?editEarlier(row):editFollowLog(row),
+        child:Padding(padding:const EdgeInsets.only(left:14,right:6),
+          child:Row(children:[
+            Icon(earlier?Icons.handshake_outlined:Icons.history,color:teal,size:20),
+            const SizedBox(width:12),
+            Expanded(child:Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(label,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:13,color:teal,height:1.3)),
+              const SizedBox(height:4),
+              Text(title,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:16,height:1.35,color:ink)),
+            ])),
+            menu??IconButton(tooltip:'查看與編輯',onPressed:()=>editEarlier(row),icon:const Icon(Icons.edit_outlined,size:20)),
+          ])))));
   }
 
   DateTime? get customerLastContact {
@@ -902,11 +766,19 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
         icon: const Icon(Icons.add_comment),
         label: const Text('聯絡紀錄'),
       ),
-      body: RefreshIndicator(
+      body: detailError!=null ? Center(child:TextButton(onPressed:load,child:Text(detailError!))) :
+        !detailReady ? const Center(child:CircularProgressIndicator()) : RefreshIndicator(
         onRefresh: load,
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
           children: [
+            OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('有效保單  ·  安聯人壽',style:const TextStyle(color:Colors.white70)),
+              const SizedBox(height:8),
+              Text('年繳  ${formatPremiumTwd(syncedAnnualPremiumTwd)}',style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
+              Text('躉繳  ${formatPremiumTwd(syncedLumpSumTwd)}',style:const TextStyle(fontSize:17)),
+            ])),
+            customerLightCard(),
             Card(
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(24),
@@ -921,14 +793,6 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
                     infoRow('職業', textOf(c['occupation'])),
                     infoRow('公司', textOf(c['company'])),
                     infoRow('家庭', textOf(c['family_status'])),
-                    infoRow(
-                      '年繳保費',
-                      formatPremiumTwd(syncedAnnualPremiumTwd),
-                    ),
-                    infoRow(
-                      '躉繳累計',
-                      formatPremiumTwd(syncedLumpSumTwd),
-                    ),
                     infoRow('備註', textOf(c['notes'])),
                   ],
                 ),
@@ -995,46 +859,12 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
                     child: Text('尚無聯絡紀錄'),
                   ),
                 ),
-              ...logs.map(
-                (e) => SizedBox(
-                  height: 92,
-                  child: Card(
-                    child: ListTile(
-                      onTap: () => editFollowLog(e),
-                      leading: const Icon(Icons.history),
-                      title: Text(
-                        textOf(e['summary']),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        '${textOf(e['channel'])} · ${formatDateOnly(e['contacted_at'])}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: PopupMenuButton<String>(
-                        onSelected: (value) async {
-                          if (value == 'edit') {
-                            await editFollowLog(e);
-                          } else if (value == 'delete') {
-                            await confirmDelete(context, () async {
-                              await repo.remove(
-                                'follow_logs',
-                                e['id'].toString(),
-                              );
-                              await load();
-                            });
-                          }
-                        },
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(value: 'edit', child: Text('修改')),
-                          PopupMenuItem(value: 'delete', child: Text('刪除')),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              ...logs.map((e)=>recordTile(e,earlier:false,menu:PopupMenuButton<String>(
+                onSelected:(v)async{
+                  if(v=='edit'){await editFollowLog(e);}else{
+                    await confirmDelete(context,()async{await repo.remove('follow_logs',textOf(e['id']));await load();});
+                  }
+                },itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('修改')),PopupMenuItem(value:'delete',child:Text('刪除'))]))),
               sectionTitle('保單 ${policies.length} 張'),
               Card(
                 child: ListTile(
@@ -1054,18 +884,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
                 ),
               ),
               sectionTitle('成交前經營紀錄 ${engagementHistory.length} 筆'),
-              ...engagementHistory.map(
-                (e) => Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.handshake_outlined),
-                    title: Text(textOf(e['content'])),
-                    subtitle: Text([
-                      formatDateOnly(e['engaged_on'] ?? e['engaged_at']),
-                      textOf(e['status_note']),
-                    ].where((x) => x.isNotEmpty).join('\n')),
-                  ),
-                ),
-              ),
+              ...engagementHistory.map((e)=>recordTile(e,earlier:true)),
             ],
           ],
         ),

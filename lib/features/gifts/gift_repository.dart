@@ -1,3 +1,5 @@
+import '../../core/money.dart';
+import '../../core/preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class FamilyGiftSummary {
@@ -243,235 +245,36 @@ class GiftRepository {
   }
 
   Future<List<FamilyGiftSummary>> familySummaries() async {
-    final familyRows = await client
-        .from('families')
-        .select()
-        .eq('user_id', uid)
-        .order('created_at');
-
-    final families = (familyRows as List)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-
-    if (families.isEmpty) return [];
-
-    final memberRows = await client.from('family_members').select();
-
-    final members = (memberRows as List)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-
-    final customerRows =
-        await client.from('customers').select('id,name').eq('user_id', uid);
-
-    final customers = <String, String>{};
-
-    for (final raw in customerRows as List) {
-      final row = Map<String, dynamic>.from(raw as Map);
-
-      customers[row['id'].toString()] = row['name']?.toString() ?? '未命名';
-    }
-
-    final policyRows =
-        await client.from('policies').select().eq('user_id', uid);
-
-    final policies = (policyRows as List)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-
-    final riderRows =
-        await client.from('policy_riders').select().eq('user_id', uid);
-
-    final riders = (riderRows as List)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-
-    final tierRows = await client
-        .from('gift_tier_settings')
-        .select()
-        .eq('user_id', uid)
-        .order('min_annual_premium', ascending: false);
-
-    var tiers = (tierRows as List)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-
-    if (tiers.isEmpty) {
-      tiers = [
-        {
-          'tier_name': '黑鑽級',
-          'min_annual_premium': 200000,
-        },
-        {
-          'tier_name': '白金級',
-          'min_annual_premium': 100000,
-        },
-        {
-          'tier_name': '金級',
-          'min_annual_premium': 50000,
-        },
-        {
-          'tier_name': '銀級',
-          'min_annual_premium': 0,
-        },
-      ];
-    }
-
-    String tierFor(double annualPremium, double lumpSumTotal) {
-      int rank(String tier) {
-        switch (tier) {
-          case '黑鑽級':
-            return 4;
-          case '白金級':
-            return 3;
-          case '金級':
-            return 2;
-          case '銀級':
-          default:
-            return 1;
-        }
+    final data=await Future.wait<List<Map<String,dynamic>>>([
+      client.from('families').select('*,family_members(customer_id)').eq('user_id',uid).order('created_at'),
+      client.from('customers').select('id,name').eq('user_id',uid),
+      client.from('policies').select('id,customer_id,insurer,policy_status,payment_frequency,payment_method,premium_amount,annual_premium,currency_code,exchange_rate,annual_premium_twd,lump_sum_twd,policy_riders(policy_id,payment_frequency,premium_amount,annual_premium,annual_premium_twd,lump_sum_twd)').eq('user_id',uid),
+    ]);
+    final families=data[0];
+    final customers={for(final c in data[1]) c['id'].toString():c['name']?.toString()??'未命名'};
+    final byCustomer=<String,List<Map<String,dynamic>>>{};
+    for(final p in data[2]){
+      if((p['insurer']??'').toString().contains('安聯')){
+        byCustomer.putIfAbsent(p['customer_id'].toString(),()=>[]).add(p);
       }
-
-      String annualTier() {
-        for (final tier in tiers) {
-          if (annualPremium >= _number(tier['min_annual_premium'])) {
-            return tier['tier_name']?.toString() ?? '銀級';
-          }
-        }
-        return '銀級';
-      }
-
-      String lumpTier() {
-        if (lumpSumTotal > 3000000) return '黑鑽級';
-        if (lumpSumTotal > 2000000) return '白金級';
-        if (lumpSumTotal > 1000000) return '金級';
-        return '銀級';
-      }
-
-      final annualResult = annualTier();
-      final lumpResult = lumpTier();
-
-      return rank(annualResult) >= rank(lumpResult) ? annualResult : lumpResult;
     }
-
     final summaries = <FamilyGiftSummary>[];
 
     for (final family in families) {
       final familyId = family['id'].toString();
 
-      final familyMemberIds = members
-          .where(
-            (m) => m['family_id']?.toString() == familyId,
-          )
-          .map(
-            (m) => m['customer_id']?.toString() ?? '',
-          )
-          .where((id) => id.isNotEmpty)
-          .toList();
-
-      final familyMemberSet = familyMemberIds.toSet();
-
-      final memberNames =
-          familyMemberIds.map((id) => customers[id] ?? '未命名').toList();
-
-      double annualPremium = 0;
-      double lumpSumTotal = 0;
-
-      final activePolicyIds = <String>{};
-
-      for (final policy in policies) {
-        final customerId = policy['customer_id']?.toString() ?? '';
-
-        if (!familyMemberSet.contains(customerId)) {
-          continue;
-        }
-
-        final status = policy['policy_status']?.toString().trim();
-
-        if (status != null && status.isNotEmpty && status != '有效') {
-          continue;
-        }
-
-        final policyId = policy['id']?.toString() ?? '';
-
-        if (policyId.isNotEmpty) {
-          activePolicyIds.add(policyId);
-        }
-
-        final frequency =
-            policy['payment_frequency']?.toString().trim().isNotEmpty == true
-                ? policy['payment_frequency'].toString()
-                : '年繳';
-
-        final amount = _number(policy['premium_amount']);
-
-        if (frequency == '躉繳') {
-          final storedLumpTwd = _number(policy['lump_sum_twd']);
-
-          final rate = _number(policy['exchange_rate']) > 0
-              ? _number(policy['exchange_rate'])
-              : 1.0;
-
-          lumpSumTotal += storedLumpTwd > 0 ? storedLumpTwd : amount * rate;
-        } else {
-          final storedAnnualTwd = _number(policy['annual_premium_twd']);
-
-          if (storedAnnualTwd > 0) {
-            annualPremium += storedAnnualTwd;
-          } else {
-            final rate = _number(policy['exchange_rate']) > 0
-                ? _number(policy['exchange_rate'])
-                : 1.0;
-
-            annualPremium += _annualized(amount * rate, frequency);
-          }
-        }
-      }
-
-      for (final rider in riders) {
-        final policyId = rider['policy_id']?.toString() ?? '';
-
-        if (!activePolicyIds.contains(policyId)) {
-          continue;
-        }
-
-        final frequency =
-            rider['payment_frequency']?.toString().trim().isNotEmpty == true
-                ? rider['payment_frequency'].toString()
-                : '年繳';
-
-        final amount = _number(rider['premium_amount']);
-
-        if (frequency == '躉繳') {
-          final storedLumpTwd = _number(rider['lump_sum_twd']);
-
-          final rate = _number(rider['exchange_rate']) > 0
-              ? _number(rider['exchange_rate'])
-              : 1.0;
-
-          lumpSumTotal += storedLumpTwd > 0 ? storedLumpTwd : amount * rate;
-        } else {
-          final storedAnnualTwd = _number(rider['annual_premium_twd']);
-
-          if (storedAnnualTwd > 0) {
-            annualPremium += storedAnnualTwd;
-          } else {
-            final rate = _number(rider['exchange_rate']) > 0
-                ? _number(rider['exchange_rate'])
-                : 1.0;
-
-            annualPremium += _annualized(amount * rate, frequency);
-          }
-        }
-      }
-
+      final familyMemberIds=(family['family_members'] as List).map((m)=>m['customer_id'].toString()).toSet().toList();
+      final memberNames=familyMemberIds.map((id)=>customers[id]??'未命名').toList();
+      final policies=familyMemberIds.expand<Map<String,dynamic>>((id)=>byCustomer[id]??<Map<String,dynamic>>[]).toList();
+      final sums=totals(policies,policies.expand((p)=>(p['policy_riders'] as List).cast<Map<String,dynamic>>()));
+      final annualPremium=sums.$1,lumpSumTotal=sums.$2;
       final primaryId = family['primary_customer_id']?.toString() ?? '';
 
       summaries.add(
         FamilyGiftSummary(
           familyId: familyId,
           familyName: family['family_name']?.toString() ?? '未命名家庭',
-          tierName: tierFor(annualPremium, lumpSumTotal),
+          tierName: Preferences.tier(annualPremium, lumpSumTotal),
           annualPremium: annualPremium,
           lumpSumTotal: lumpSumTotal,
           memberCount: familyMemberIds.length,
@@ -560,7 +363,7 @@ extension GiftDeliveryRepository on GiftRepository {
             'lump_sum_total': family.lumpSumTotal,
             'member_count': family.memberCount,
             'primary_recipient': family.primaryRecipient,
-            'gift_quantity': 1,
+            'gift_quantity': family.giftQuantity,
           },
         )
         .toList();
