@@ -300,6 +300,12 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                   else
                     addModalHeader(context,'編輯保單',()=>true),
                   const SizedBox(height: 18),
+                  Align(alignment:Alignment.centerLeft,child:TextButton.icon(
+                    icon:const Icon(Icons.search),label:const Text('選擇安聯主約'),
+                    onPressed:()async{
+                      final name=await chooseAgency(context,main:true);
+                      if(name!=null && context.mounted)setSheet(()=>product.text=name);
+                    })),
                   field(product, '主約 / 商品名稱 *'),
                   const ListTile(leading:Icon(Icons.verified_outlined),title:Text('安聯人壽'),subtitle:Text('附約沿用主約幣別及匯率')),
                   const SizedBox(height: 12),

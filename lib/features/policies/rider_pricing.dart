@@ -4,72 +4,81 @@ import 'package:intl/intl.dart';
 import '../../core/money.dart';
 import '../../core/preferences.dart';
 
-// Allianz public contract list, section 4-14. Names are not tariffs.
-const riderNames = [
-  "一年定期住院醫療費用保險附約(113)",
-  "一年定期癌症照護健康保險附約(109)",
-  "一年定期癌症醫療健康保險附約(109)",
-  "一年定期重大疾病暨特定傷病健康保險附約(109)",
-  "守護寶照護健康保險附約",
-  "安心Go傷害醫療保險給付附加條款",
-  "安心Go海外突發疾病醫療健康保險附約",
-  "安心寶重大疾病暨特定傷病健康保險附約(109)",
-  "安心智在認知照護健康保險附約",
-  "定期壽險附約",
-  "寶滿分重大傷病健康保險附約",
-  "寶術安健康保險附約(110)",
-  "愛馨守護健康保險附約",
-  "新一年定期癌症健康保險附約(109)",
-  "新一年定期重大疾病健康保險附約（乙型）(109)",
-  "新安心豁免保險費健康保險附約",
-  "新安逸豁免保險費健康保險附約",
-  "新意外傷害保險附約",
-  "新意外傷害醫療保險附約(住院日額型)",
-  "新意外傷害醫療保險附約(限額實支實付型)(113)",
-  "日日安健康保險附約",
-  "術術安健康保險附約",
-  "要保人豁免保險費健康保險附約",
-  "重大燒燙傷傷害醫療保險附約",
-  "重大疾病及二至六級失能豁免保險費附約",
-  "鑫骨力傷害暨兒童意外骨折保險附約",
-  "骨力強傷害醫療保險附約",
-];
-const termCodes = [
-  "HMRA-A01",
-  "NCR2-D01",
-  "CHR2-D01",
-  "DDR2-D01",
-  "PDR-A01",
-  "OTMR-C01",
-  "OTOHR-E01",
-  "DDAR3-D01",
-  "DAR-D01",
-  "TLR-U01",
-  "NHRA-C01",
-  "YSS2-D01",
-  "FSR-A01",
-  "CR2C-D01",
-  "DDNR2-D01",
-  "WPD1-C01",
-  "WPS1-C01",
-  "NADR-D01",
-  "NAHR-D01",
-  "NAMRA-B01",
-  "YHNR-A01",
-  "YSTR-A01",
-  "WPTD-I01",
-  "MBR-H01",
-  "WPR-L01",
-  "AFIR-A01",
-  "FIR-G01",
-];
-bool byJob(String name) =>
-    [17, 18, 19, 25, 26].any((i) => name == riderNames[i]);
-String hintFor(int i) {
-  if ([17, 18, 19].contains(i)) return '核對職業類別';
-  if ([25, 26].contains(i)) return '核對年齡與職業類別';
-  if ([5, 6, 9, 22, 23, 24].contains(i)) return '請核對商品計費方式';
-  return '核對續保年齡';
+// Agency product codes from the January and November 2026 schedules.
+const agencyMain = {
+  "WL1N": "萬世福終身壽險",
+  "WDL": "精算家終身壽險",
+  "TL0": "定期壽險",
+  "ND10": "寶珍多重大疾病暨特定傷病健康保險",
+  "WLHA": "寶安康終身健康保險",
+  "WLS": "寶安心手術終身健康保險",
+  "ISWLH5": "新美利享福外幣利率變動型終身壽險(定額給付型)",
+  "NH10": "寶滿滿重大傷病健康保險",
+  "ISLU12": "美利高鑽外幣利率變動型養老保險(定額給付型)",
+  "NTC": "樂齡長青癌症定期健康保險",
+  "ISWLH9": "美利久久外幣利率變動型終身壽險(定額給付型)",
+  "WLLTC": "扶力優長期照顧終身健康保險",
+  "LPA": "意起平安傷害暨兒童傷害失能保險",
+  "TCN": "安勝人生癌症定期健康保險",
+  "FCN": "珍愛馨癌症定期健康保險",
+  "SPA": "長青守護傷害保險",
+  "TA1": "新旅行平安保險",
+  "VLMG1": "好鑫人生變額萬能壽險",
+  "VFMG1": "好鑫人生外幣變額萬能壽險",
+  "VXHZ": "享樂多多變額萬能壽險(112)",
+  "VXLTZ": "10來旺變額萬能壽險(112)",
+  "VXFTZ": "10來旺外幣變額萬能壽險(112)",
+  "VUBAZ": "富貴滿滿變額萬能壽險",
+  "VFBAZ": "富貴滿滿外幣變額萬能壽險",
+  "V3NZ": "金卓越變額萬能壽險(112)",
+  "VUFZ": "世界優越外幣變額萬能壽險(112)",
+  "VUBTZ": "璀璨人生變額萬能壽險(112)",
+  "VFBTZ": "璀璨人生外幣變額萬能壽險(112)",
+  "VAMG1": "好鑫人生變額年金保險",
+  "VAFMG1": "好鑫人生外幣變額年金保險",
+  "VAZ": "新趨勢變額遞延年金保險(112)",
+  "VASZ": "超優越變額年金保險(112)",
+  "VAFZ": "國際優越外幣變額年金保險(112)",
+  "VAGD1": "智聯人生變額年金保險(110)",
+  "VAFGD1": "智聯人生外幣變額年金保險(110)",
+};
+const agencyRiders = {
+  "HMRA": "一年定期住院醫療費用保險附約(113)",
+  "NCR2": "一年定期癌症照護健康保險附約(109)",
+  "CHR2": "一年定期癌症醫療健康保險附約(109)",
+  "DDR2": "一年定期重大疾病暨特定傷病健康保險附約(109)",
+  "PDR": "守護寶照護健康保險附約",
+  "DDAR3": "安心寶重大疾病暨特定傷病健康保險附約(109)",
+  "DAR": "安心智在認知照護健康保險附約",
+  "TLR": "定期壽險附約",
+  "NHRA": "寶滿分重大傷病健康保險附約",
+  "YSS2": "寶術安健康保險附約(110)",
+  "FSR": "愛馨守護健康保險附約",
+  "CR2C": "新一年定期癌症健康保險附約(109)",
+  "DDNR2": "新一年定期重大疾病健康保險附約（乙型）(109)",
+  "WPD1": "新安心豁免保險費健康保險附約",
+  "WPS1": "新安逸豁免保險費健康保險附約",
+  "NADR": "新意外傷害保險附約",
+  "NAHR": "新意外傷害醫療保險附約(住院日額型)",
+  "NAMRA": "新意外傷害醫療保險附約(限額實支實付型)(113)",
+  "YHNR": "日日安健康保險附約",
+  "YSTR": "術術安健康保險附約",
+  "WPTD": "要保人豁免保險費健康保險附約",
+  "MBR": "重大燒燙傷傷害醫療保險附約",
+  "WPR": "重大疾病及二至六級失能豁免保險費附約",
+  "FIR": "骨力強傷害醫療保險附約",
+};
+const olderMain = {"LTC": "扶力多長期照顧定期健康保險"};
+const olderRiders = {"YHR1": "一年定期住院醫療日額健康保險附約", "YHB2": "享健康健康保險附約(110)"};
+
+const occupationCodes = {'NADR', 'NAHR', 'NAMRA', 'FIR'};
+bool byJob(String name) => occupationCodes.any(
+  (c) => name == agencyRiders[c] || name.toUpperCase() == c,
+);
+String hintFor(String code) {
+  if (code == 'FIR') return '核對年齡與職業類別';
+  if (occupationCodes.contains(code)) return '核對職業類別';
+  return '請核對商品版本及計費方式';
 }
 
 TextEditingController control(Map r, String key) =>
@@ -158,42 +167,41 @@ Map<String, dynamic> makeSpec(Map r, String currency) {
   };
 }
 
-Future<void> chooseRider(
-  BuildContext context,
-  Map r,
-  StateSetter redraw,
-) async {
+Future<String?> chooseAgency(BuildContext context, {required bool main}) async {
   String q = '';
-  final selected = await showModalBottomSheet<String>(
+  bool older = false;
+  final current = main ? agencyMain : agencyRiders;
+  final history = main ? olderMain : olderRiders;
+  return showModalBottomSheet<String>(
     context: context,
     useSafeArea: true,
     isScrollControlled: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, refresh) {
-        final names = riderNames
+        final entries = (older ? history : current).entries
             .where(
-              (n) =>
-                  n.toLowerCase().contains(q) ||
-                  termCodes[riderNames.indexOf(n)].toLowerCase().contains(q),
+              (e) =>
+                  e.key.toLowerCase().contains(q) ||
+                  e.value.toLowerCase().contains(q),
             )
             .toList();
         return FractionallySizedBox(
-          heightFactor: .88,
+          heightFactor: .92,
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               16,
-              14,
+              10,
               16,
-              MediaQuery.of(ctx).viewInsets.bottom + 12,
+              MediaQuery.of(ctx).viewInsets.bottom + 8,
             ),
             child: Column(
               children: [
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        '安聯附約與附加條款',
-                        style: TextStyle(
+                        main ? '安聯主約' : '安聯附約',
+                        style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 18,
                         ),
@@ -209,22 +217,42 @@ Future<void> chooseRider(
                   onChanged: (v) => refresh(() => q = v.trim().toLowerCase()),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
-                    hintText: '搜尋商品名稱或條款代碼',
+                    hintText: '搜尋名稱或商品代碼',
                   ),
                 ),
-                const SizedBox(height: 8),
-                const Text('選取後帶入名稱。舊版商品可自行輸入。'),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: names.length,
-                    itemBuilder: (_, i) => ListTile(
-                      title: Text(names[i]),
-                      subtitle: Text(
-                        '${termCodes[riderNames.indexOf(names[i])]}  ·  ${hintFor(riderNames.indexOf(names[i]))}',
-                      ),
-                      onTap: () => Navigator.pop(ctx, names[i]),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      selected: !older,
+                      onSelected: (_) => refresh(() => older = false),
+                      label: Text('115.11 版 · ${current.length}'),
                     ),
-                  ),
+                    ChoiceChip(
+                      selected: older,
+                      onSelected: (_) => refresh(() => older = true),
+                      label: Text('補登舊單 · ${history.length}'),
+                    ),
+                  ],
+                ),
+                if (older) const Text('僅列 115 年 1 月表有、11 月表未列的商品'),
+                Expanded(
+                  child: entries.isEmpty
+                      ? const Center(child: Text('此清單查無商品'))
+                      : ListView.builder(
+                          key: ValueKey((older, q)),
+                          itemCount: entries.length,
+                          itemBuilder: (_, i) {
+                            final e = entries[i];
+                            return ListTile(
+                              title: Text(e.value),
+                              subtitle: Text(
+                                main ? e.key : '${e.key}  ·  ${hintFor(e.key)}',
+                              ),
+                              onTap: () => Navigator.pop(ctx, e.value),
+                            );
+                          },
+                        ),
                 ),
               ],
             ),
@@ -233,6 +261,14 @@ Future<void> chooseRider(
       },
     ),
   );
+}
+
+Future<void> chooseRider(
+  BuildContext context,
+  Map r,
+  StateSetter redraw,
+) async {
+  final selected = await chooseAgency(context, main: false);
   if (selected != null && context.mounted && val(r, 'name') != selected)
     redraw(() {
       control(r, 'name').text = selected;
