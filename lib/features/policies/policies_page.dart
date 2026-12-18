@@ -157,7 +157,10 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
     final product = TextEditingController(text: textOf(row?['product_name']));
     final quote=QuoteInput(widget.customer,row,repo);
     final customerJob=(widget.customer['occupation_class'] as int?)??0;
-    final initialJob=row==null?customerJob:((row['occupation_class'] as int?)??0);
+    final savedJob=(row?['occupation_class'] as int?)??0;
+    final sameJob=quote.same && savedJob>0 ? savedJob : customerJob;
+    int otherJob=quote.same ? 0 : savedJob;
+    final initialJob=quote.same ? sameJob : otherJob;
     int policyJob=initialJob;
     bool manualProduct=product.text.isNotEmpty&&!agencyMain.containsValue(product.text)&&!olderMain.containsValue(product.text);
     const insurer='安聯人壽';
@@ -209,7 +212,19 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         'notes': TextEditingController(text: textOf(r['notes'])),
       });
       initPricing(riderForms.last,r['pricing_spec'] as Map?,effective.text);
-      if(riderForms.last['jobFixed']!=true&&byJob(val(riderForms.last,'name')))riderForms.last['job']=policyJob;
+      final form=riderForms.last;
+      if(byJob(val(form,'name'))){
+        // Keep only actual rider-specific overrides independent of the policy.
+        form['jobFixed']=form['jobFixed']==true && form['job']!=0 && form['job']!=policyJob;
+        if(form['jobFixed']!=true)form['job']=policyJob;
+      }
+    }
+
+    void applyJob(int value){
+      policyJob=value;
+      for(final form in riderForms){
+        if(form['jobFixed']!=true && byJob(val(form,'name')))form['job']=value;
+      }
     }
 
     String? policyId=row?['id']?.toString();
@@ -376,14 +391,18 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     icon:const Icon(Icons.edit_outlined,size:17),label:const Text('手動輸入或補充型別'))),
                   if(manualProduct)const SizedBox(height:12),
                   if(manualProduct)field(product,'主約 / 商品名稱 *'),
-                  quote.panel(setSheet,frequency),
-                  occupationClassField(policyJob,(v)=>setSheet((){
-                    policyJob=v;
-                    for(final r in riderForms){
-                      if(r['jobFixed']!=true&&byJob(val(r,'name')))r['job']=v;
-                    }
-                  }),label:'主約被保險人職業等級'),
-                  if(customerJob>0)Align(alignment:Alignment.centerLeft,child:Text('客戶資料為第 $customerJob 類，請核對本單核定職等。')),
+                  quote.panel(setSheet,frequency,onSameChanged:(same){
+                    applyJob(same?sameJob:otherJob);
+                  }),
+                  if(!quote.same)
+                    occupationClassField(policyJob,(v)=>setSheet((){
+                      otherJob=v;
+                      applyJob(v);
+                    }),label:'被保險人職業等級')
+                  else if(policyJob>0 && policyJob!=customerJob)
+                    Text('沿用本保單核定職業等級　第 $policyJob 類')
+                  else if(policyJob==0 && riderForms.any((r)=>r['book']==true && byJob(val(r,'name'))))
+                    const Text('請先在客戶資料設定職業等級，再試算傷害附約。'),
                   const ListTile(leading:Icon(Icons.verified_outlined),title:Text('安聯人壽'),subtitle:Text('附約沿用主約幣別及匯率')),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
@@ -565,7 +584,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                     setSheet(() => r['frequency'] = v);
                                 }),
                             const SizedBox(height: 12),
-                            quote.mode(r,setSheet),
+                            quote.mode(r,setSheet, policyJob:policyJob),
                             if(!useBook)PricingFields(row:r,currency:currencyCode,redraw:setSheet),
                             if(useBook && termRated.contains(c) && val(r,'paymentTerm').isEmpty)
                               const Text('試算沿用主約繳費年期。若年期不同，請關閉費率庫，改填實際保費。'),
