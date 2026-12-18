@@ -49,17 +49,13 @@ Future<bool> _confirm(
       ),
     ) ??
     false;
-Future<String?> _date(
-  BuildContext context,
-  String value, {
-  bool pastOnly = false,
-}) async {
+Future<String?> _deliveryDate(BuildContext context, String value) async {
   final d = await showDatePicker(
     context: context,
     initialDate: DateTime.parse(value),
     firstDate: DateTime(1900),
-    lastDate: pastOnly ? DateTime.parse(_today()) : DateTime(2200),
-    helpText: pastOnly ? '發送日期' : '送禮日期',
+    lastDate: DateTime.parse(_today()),
+    helpText: '發送日期',
     confirmText: '確定',
     cancelText: '取消',
   );
@@ -119,7 +115,6 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
           .from(_table)
           .select()
           .eq('user_id', repo.uid)
-          .order('gift_date', ascending: false)
           .order('created_at', ascending: false);
       if (mounted && seq == request)
         setState(() {
@@ -260,7 +255,7 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
                           const Icon(Icons.chevron_right, color: ink),
                         ],
                       ),
-                      Text("${g['gift_date']}　共 ${_qty(people)} 份"),
+                      Text("共 ${_qty(people)} 份"),
                       const SizedBox(height: 10),
                       LinearProgressIndicator(
                         value: sent / people.length,
@@ -426,7 +421,7 @@ class _DistributionState extends State<_Distribution> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            "${gift['gift_date']}　已發 ${_qty(done)} / ${_qty(all)} 份",
+                            "已發 ${_qty(done)} / ${_qty(all)} 份",
                           ),
                           const SizedBox(height: 8),
                           FittedBox(
@@ -508,10 +503,9 @@ class _DistributionState extends State<_Distribution> {
                           onPressed: busy
                               ? null
                               : () async {
-                                  final date = await _date(
+                                  final date = await _deliveryDate(
                                     context,
                                     p['sent'] ?? _today(),
-                                    pastOnly: true,
                                   );
                                   if (mounted && date != null)
                                     await deliver(p, date);
@@ -553,7 +547,6 @@ class _EditorState extends State<_Editor> {
   final repo = GiftRepository();
   late String name = widget.gift?['gift_name'] ?? '';
   late String note = widget.gift?['note'] ?? '';
-  late String day = widget.gift?['gift_date'] ?? _today();
   late List<_Row> chosen = widget.gift == null
       ? []
       : [
@@ -641,7 +634,8 @@ class _EditorState extends State<_Editor> {
     try {
       final saved = await _write(repo, widget.gift, {
         'gift_name': name.trim(),
-        'gift_date': day,
+        // The existing schema requires a date on insert. Leave saved dates untouched.
+        if (widget.gift == null) 'gift_date': _today(),
         'note': note.trim(),
         'recipients': chosen,
       });
@@ -712,16 +706,7 @@ class _EditorState extends State<_Editor> {
                 ),
                 onChanged: (v) => update(() => name = v),
               ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.event_outlined, color: teal),
-                title: const Text('送禮日期'),
-                trailing: Text(day, style: _bold),
-                onTap: () async {
-                  final d = await _date(context, day);
-                  if (mounted && d != null) update(() => day = d);
-                },
-              ),
+              const SizedBox(height: 16),
               TextFormField(
                 initialValue: note,
                 maxLines: 2,
@@ -863,7 +848,7 @@ class _PickerState extends State<_Picker> {
         candidates = [
           for (final c in clients)
             if (!taken.contains(c['id'])) person('customer', c),
-          for (final p in prospects)
+          for (final p in orderedGiftProspects(prospects))
             if (!converted.containsKey(p['id']) &&
                 !['已成交', '已轉客戶'].contains(p['status']))
               person('prospect', p),

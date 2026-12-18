@@ -2,6 +2,24 @@ import '../../core/money.dart';
 import '../../core/preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+const giftProspectStages = ['待成交', '經營中', '未聯絡'];
+
+// Group once on load. Keep the original name order within each stage.
+List<Map<String, dynamic>> orderedGiftProspects(List<Map<String, dynamic>> rows) {
+  final groups = {for (final stage in giftProspectStages) stage: <Map<String, dynamic>>[]};
+  final other = <Map<String, dynamic>>[];
+  for (final row in rows) {
+    final stage = (row['status'] ?? '經營中').toString().trim();
+    (groups[stage.isEmpty ? '經營中' : stage] ?? other).add(row);
+  }
+  return [
+    for (final stage in giftProspectStages) ...[
+      if (stage == '未聯絡') ...other,
+      ...groups[stage]!,
+    ],
+  ];
+}
+
 class FamilyGiftSummary {
   const FamilyGiftSummary({
     required this.familyId,
@@ -403,7 +421,7 @@ extension GiftDeliveryRepository on GiftRepository {
       });
     }
 
-    return result;
+    return orderedGiftProspects(result);
   }
 
   /// 讀取目前送禮勾選紀錄

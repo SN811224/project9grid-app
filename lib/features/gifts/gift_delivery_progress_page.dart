@@ -242,7 +242,7 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
             TextField(decoration:const InputDecoration(hintText:'搜尋姓名',prefixIcon:Icon(Icons.search)),
               onChanged:(v)=>setState(()=>query=v.trim().toLowerCase())),
             if(!isCustomer)Padding(padding:const EdgeInsets.only(top:10),child:Wrap(spacing:6,runSpacing:4,children:[
-              for(final key in ['全部',...colors.keys])ChoiceChip(
+              for(final key in ['全部',...giftProspectStages])ChoiceChip(
                 showCheckmark:false,
                 selected:phase==key,selectedColor:colors[key]??ink,
                 backgroundColor:(colors[key]??ink).withValues(alpha:.09),
