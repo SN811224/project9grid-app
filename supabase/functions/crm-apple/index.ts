@@ -27,15 +27,33 @@ function title(e){
 function calendar(data,now=new Date()){
   const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//9Grid//Work Agenda//ZH-TW','CALSCALE:GREGORIAN','X-WR-CALNAME:客戶工作','X-WR-TIMEZONE:Asia/Taipei','REFRESH-INTERVAL;VALUE=DURATION:PT6H','X-PUBLISHED-TTL:PT6H'];
   for(const e of data.items){
-    const date=new Date(e.due+'+08:00');
     const text=escapeText(title(e));
-    lines.push('BEGIN:VEVENT','UID:'+e.key+'@9grid.work','DTSTAMP:'+stamp(now),
-      'DTSTART:'+stamp(date),'DTEND:'+stamp(new Date(date.getTime()+1800000)),
-      'SUMMARY:'+text,'CLASS:PRIVATE','TRANSP:TRANSPARENT');
+    lines.push('BEGIN:VEVENT','UID:'+e.key+'@9grid.work','DTSTAMP:'+stamp(now));
+    const dayOnly=e.mode==='day';
+    if(dayOnly){
+      // A date-only event occupies one local calendar day. DTEND is exclusive.
+      const day=e.due.slice(0,10);
+      const next=new Date(day+'T00:00:00Z');
+      next.setUTCDate(next.getUTCDate()+1);
+      lines.push('DTSTART;VALUE=DATE:'+day.replaceAll('-',''),
+        'DTEND;VALUE=DATE:'+stamp(next).slice(0,8));
+    }else{
+      const start=new Date(e.due+'+08:00');
+      lines.push('DTSTART:'+stamp(start));
+      if(e.mode==='range')lines.push('DTEND:'+stamp(new Date(e.end+'+08:00')));
+      // An instant has no DTEND. Keep previous slots for unedited legacy items.
+      else if(!e.mode)lines.push('DTEND:'+stamp(new Date(start.getTime()+30*60000)));
+    }
+    lines.push('SUMMARY:'+text,'CLASS:PRIVATE','TRANSP:TRANSPARENT');
     for(const day of e.leads){
       if(!Number.isInteger(day)||day<0||day>90)continue;
-      lines.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+text,
-        day?'TRIGGER:-P'+day+'D':'TRIGGER:PT0S','END:VALARM');
+      let trigger=day?'TRIGGER:-P'+day+'D':'TRIGGER:PT0S';
+      if(dayOnly){
+        const at=new Date(e.due.slice(0,10)+'T00:00:00+08:00');
+        at.setUTCHours(at.getUTCHours()+(e.day_hour??9)-day*24);
+        trigger='TRIGGER;VALUE=DATE-TIME:'+stamp(at);
+      }
+      lines.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+text,trigger,'END:VALARM');
     }
     lines.push('END:VEVENT');
   }
@@ -43,10 +61,26 @@ function calendar(data,now=new Date()){
   return lines.map(fold).join('\r\n')+'\r\n';
 }
 function reminders(data){
-  return data.items.filter(e=>e.today).map(e=>({
-    title:data.date+'｜'+title(e)+'｜'+(e.due.startsWith(data.date)?e.due.slice(11,16):(e.due.slice(0,10)<data.date?'逾期 '+e.due.slice(0,10):e.due.slice(5,10)+' 到期')),
-    due:e.due+'+08:00',id:e.key
-  }));
+  return data.items.filter(e=>e.today).map(e=>{
+    const date=e.due.slice(0,10),time=e.due.slice(11,16);
+    let label=time;
+    if(e.mode==='day')label='整天';
+    if(e.mode==='range'){
+      const endDate=e.end.slice(0,10);
+      label+='–'+(date===endDate?'':endDate+' ')+e.end.slice(11,16);
+    }
+    if(date!==data.date){
+      const prefix=date<data.date?'逾期 '+date:date.slice(5)+' 到期';
+      label=e.mode?prefix+' '+label:prefix;
+    }
+    const alertTime=e.mode==='day'?String(e.day_hour??9).padStart(2,'0')+':00':time;
+    return {
+      title:data.date+'｜'+title(e)+'｜'+label,
+      due:e.due+'+08:00',id:e.key,mode:e.mode??null,
+      end:e.end?e.end+'+08:00':null,
+      alert:data.date+'T'+alertTime+':00+08:00'
+    };
+  });
 }
 async function handle(req){
   const url=new URL(req.url);

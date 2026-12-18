@@ -13,6 +13,26 @@ DateTime _taipei() {
 }
 
 String _date(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
+String _clock(DateTime d) => DateFormat('HH:mm').format(d);
+
+String _storedTime(DateTime d, {bool dayOnly = false}) => DateTime.utc(
+  d.year,
+  d.month,
+  d.day,
+  (dayOnly ? 0 : d.hour) - 8,
+  dayOnly ? 0 : d.minute,
+).toIso8601String();
+
+String _scheduleLabel(WorkMap item, DateTime start) {
+  final day = DateFormat('yyyy/MM/dd');
+  if (item['mode'] == 'day') return '${day.format(start)}  整天';
+  final label = '${day.format(start)}  ${_clock(start)}';
+  final end = DateTime.tryParse("${item['end']}");
+  if (end == null) return label;
+  final endDate = DateUtils.isSameDay(start, end) ? '' : '${day.format(end)} ';
+  return '$label – $endDate${_clock(end)}';
+}
+
 void _message(BuildContext context, String text) {
   if (context.mounted)
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -117,6 +137,12 @@ Future<bool> editTask(
       DateTime.tryParse('${row?['due']}') ??
       _taipei().add(const Duration(hours: 1));
   final originalDue = due;
+  String mode = row?['mode'] ?? (row == null ? 'range' : 'point');
+  final originalMode = mode;
+  var end =
+      DateTime.tryParse("${row?['end']}") ?? due.add(const Duration(hours: 1));
+  final originalEnd = end;
+  var pickedEnd = row?['end'] != null;
   bool saving = false;
   String? error;
   final result = await showModalBottomSheet<bool>(
@@ -127,10 +153,138 @@ Future<bool> editTask(
     useSafeArea: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, redraw) {
+        void changeTime(DateTime value, bool isEnd) {
+          redraw(() {
+            error = null;
+            if (isEnd) {
+              end = value;
+              pickedEnd = true;
+            } else {
+              // Keep an explicitly chosen end time when moving to a different date.
+              final shift = DateUtils.dateOnly(value)
+                  .difference(DateUtils.dateOnly(due));
+              end = pickedEnd
+                  ? end.add(shift)
+                  : value.add(const Duration(hours: 1));
+              due = value;
+            }
+          });
+        }
+
+        Widget timeRow(String label, DateTime value, {bool isEnd = false}) {
+          final dayOnly = mode == 'day';
+          return Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 44,
+                  child: Text(
+                    label,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      minimumSize: const Size(0, 48),
+                    ),
+                    onPressed: () async {
+                      FocusScope.of(ctx).unfocus();
+                      final d = await showDatePicker(
+                        context: ctx,
+                        initialDate: value,
+                        firstDate: DateTime(1900),
+                        lastDate: DateTime(2200, 12, 31),
+                        helpText: '選擇${label}日期',
+                        cancelText: '取消',
+                        confirmText: '確定',
+                      );
+                      if (d != null && ctx.mounted) {
+                        changeTime(
+                          DateTime(
+                            d.year,
+                            d.month,
+                            d.day,
+                            value.hour,
+                            value.minute,
+                          ),
+                          isEnd,
+                        );
+                      }
+                    },
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        _date(value),
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                    ),
+                  ),
+                ),
+                if (!dayOnly) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        minimumSize: const Size(0, 48),
+                      ),
+                      onPressed: () async {
+                        FocusScope.of(ctx).unfocus();
+                        final t = await showTimePicker(
+                          context: ctx,
+                          initialTime: TimeOfDay.fromDateTime(value),
+                          helpText: '選擇${label}時間',
+                          cancelText: '取消',
+                          confirmText: '確定',
+                          hourLabelText: '時',
+                          minuteLabelText: '分',
+                          builder: (context, child) => MediaQuery(
+                            data: MediaQuery.of(context)
+                                .copyWith(alwaysUse24HourFormat: true),
+                            child: child!,
+                          ),
+                        );
+                        if (t != null && ctx.mounted) {
+                          changeTime(
+                            DateTime(
+                              value.year,
+                              value.month,
+                              value.day,
+                              t.hour,
+                              t.minute,
+                            ),
+                            isEnd,
+                          );
+                        }
+                      },
+                      child: Text(
+                        _clock(value),
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        }
+
         Future<void> save({bool cancel = false}) async {
           if (saving) return;
           if (title.text.trim().isEmpty && !cancel) {
             redraw(() => error = '請填寫待辦內容');
+            return;
+          }
+          if (!cancel && mode == 'range' && !end.isAfter(due)) {
+            redraw(() => error = '結束時間要晚於開始時間。若跨日，請調整結束日期。');
             return;
           }
           if (cancel) {
@@ -162,13 +316,9 @@ Future<bool> editTask(
               'title': title.text.trim(),
               'work_kind': kind,
               'customer_id': id,
-              'due_at': DateTime.utc(
-                due.year,
-                due.month,
-                due.day,
-                due.hour - 8,
-                due.minute,
-              ).toIso8601String(),
+              'schedule_mode': mode,
+              'due_at': _storedTime(due, dayOnly: mode == 'day'),
+              'ends_at': mode == 'range' ? _storedTime(end) : null,
             };
             if (row == null) {
               await repo.client.from('todos').insert({
@@ -212,7 +362,7 @@ Future<bool> editTask(
                     children: [
                       Expanded(
                         child: Text(
-                          row == null ? '新增待辦或預約' : '編輯待辦',
+                          row == null ? '新增待辦或行程' : '編輯待辦或行程',
                           style: const TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.bold,
@@ -226,7 +376,9 @@ Future<bool> editTask(
                           if (title.text.trim() != (row?['detail'] ?? '') ||
                               kind != (row?['kind'] ?? '待辦') ||
                               id != (row?['customer'] ?? customer) ||
-                              due != originalDue) {
+                              due != originalDue ||
+                              mode != originalMode ||
+                              (mode == 'range' && end != originalEnd)) {
                             final yes = await showDialog<bool>(
                               context: ctx,
                               builder: (d) => AlertDialog(
@@ -282,49 +434,46 @@ Future<bool> editTask(
                       labelText: '待辦內容（只在 App 內顯示）',
                     ),
                   ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.today),
-                    title: Text(_date(due)),
-                    onTap: () async {
-                      final d = await showDatePicker(
-                        context: ctx,
-                        initialDate: due,
-                        firstDate: DateTime(1900),
-                        lastDate: DateTime(2200),
-                      );
-                      if (d != null && ctx.mounted)
-                        redraw(
-                          () => due = DateTime(
-                            d.year,
-                            d.month,
-                            d.day,
-                            due.hour,
-                            due.minute,
-                          ),
-                        );
-                    },
+                  const Text(
+                    '行程時間（台灣）',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.schedule),
-                    title: Text('${DateFormat('HH:mm').format(due)}  台灣時間'),
-                    onTap: () async {
-                      final t = await showTimePicker(
-                        context: ctx,
-                        initialTime: TimeOfDay.fromDateTime(due),
-                      );
-                      if (t != null && ctx.mounted)
-                        redraw(
-                          () => due = DateTime(
-                            due.year,
-                            due.month,
-                            due.day,
-                            t.hour,
-                            t.minute,
-                          ),
-                        );
-                    },
+                  const SizedBox(height: 8),
+                  SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 'range', label: Text('時段')),
+                      ButtonSegment(value: 'day', label: Text('整天')),
+                      ButtonSegment(value: 'point', label: Text('單次提醒')),
+                    ],
+                    selected: {mode},
+                    onSelectionChanged: (values) => redraw(() {
+                      mode = values.first;
+                      error = null;
+                    }),
+                  ),
+                  timeRow(
+                    mode == 'range'
+                        ? '開始'
+                        : mode == 'day'
+                        ? '整天'
+                        : '提醒',
+                    due,
+                  ),
+                  if (mode == 'range') timeRow('結束', end, isEnd: true),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      mode == 'range'
+                          ? '可選不同日期，行事曆會顯示完整時段。'
+                          : mode == 'day'
+                          ? '只排這一天，依首頁設定的提醒時間通知一次。'
+                          : '只在指定時間提醒一次，不設定結束時間。',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xff516777),
+                      ),
+                    ),
                   ),
                   if (error != null)
                     Text(error!, style: const TextStyle(color: Colors.red)),
@@ -448,8 +597,9 @@ class _WorkPageState extends State<WorkPage> {
     if (filter == '今日') return e['today'] == true;
     if (filter == '近 7 天') {
       final d = DateTime.tryParse('${e['due']}');
+      final end = DateTime.tryParse("${e['end']}");
       return d != null &&
-          !d.isBefore(day) &&
+          (!d.isBefore(day) || (end != null && end.isAfter(day))) &&
           d.isBefore(day.add(const Duration(days: 7)));
     }
     return true;
@@ -472,7 +622,7 @@ class _WorkPageState extends State<WorkPage> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => edit(),
         icon: const Icon(Icons.add),
-        label: const Text('新增待辦'),
+        label: const Text('新增待辦或行程'),
       ),
       body: RefreshIndicator(
         onRefresh: load,
@@ -547,7 +697,12 @@ class _WorkPageState extends State<WorkPage> {
               );
             final e = shown[i - 1];
             final d = DateTime.tryParse('${e['due']}');
-            final late = d != null && d.isBefore(day) && e['done'] != true;
+            final end = DateTime.tryParse("${e['end']}");
+            final late =
+                d != null &&
+                d.isBefore(day) &&
+                (end == null || !end.isAfter(day)) &&
+                e['done'] != true;
             final kind = e['kind'].toString();
             final label = const ['年繳', '半年繳', '季繳', '月繳'].contains(kind)
                 ? '$kind · 繳費預估'
@@ -572,7 +727,7 @@ class _WorkPageState extends State<WorkPage> {
                   [
                     if (e['detail'] != '') e['detail'],
                     if (d != null)
-                      '${late ? "已逾期  " : ""}${DateFormat("yyyy/MM/dd HH:mm").format(d)}${d.isAfter(day.add(const Duration(days: 1))) && e['today'] == true ? "  提前提醒" : ""}',
+                      '${late ? "已逾期  " : ""}${_scheduleLabel(e, d)}${!d.isBefore(day.add(const Duration(days: 1))) && e['today'] == true ? "  提前提醒" : ""}',
                   ].join('\n'),
                   style: TextStyle(color: late ? Colors.red.shade800 : ink),
                 ),

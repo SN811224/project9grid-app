@@ -227,18 +227,30 @@ class _WorkSettingsState extends State<WorkSettings> {
                           ),
                           const Divider(height: 26),
                           OutlinedButton.icon(
-                            onPressed: () => copyLink('reminders.txt'),
-                            icon: const Icon(Icons.checklist),
-                            label: const Text('複製提醒事項捷徑網址'),
+                            onPressed: () => copyLink('reminders.json'),
+                            icon: const Icon(
+                              Icons.notifications_active_outlined,
+                            ),
+                            label: const Text('複製按行程時間提醒的捷徑網址'),
                           ),
-                          const Text('一次設定後可每天匯入當日提醒。建議先在「提醒事項」建立「客戶工作」列表。'),
-                          const ExpansionTile(
+                          const Text(
+                            '時段依開始時間提醒，單次提醒依指定時間，整天依下方設定。已訂閱行事曆可沿用原網址。',
+                          ),
+                          ExpansionTile(
                             tilePadding: EdgeInsets.zero,
-                            title: Text('如何設定每天自動匯入？'),
+                            title: const Text('如何設定每天自動匯入？'),
                             children: [
-                              Text(
-                                '1. 在「捷徑」製作新捷徑，加入「URL」並貼上剛複製的網址，再加入「取得 URL 的內容」，使用 GET。\n\n2. 若結果有值，用「分割文字」依新行切分，再「重複每一個項目」。\n\n3. 在重複內「尋找提醒事項」，條件為列表是「客戶工作」、標題是「重複項目」。包含已完成項目。只在找不到時「加入新的提醒事項」，標題使用「重複項目」，列表選「客戶工作」。\n\n4. 需要通知時，將新提醒的提示設為今天指定時間。先執行一次並允許網路及提醒事項權限。\n\n5. 捷徑 → 自動化 → 特定時間 → 每天，例如早上 7 點，選擇立即執行這個捷徑。\n\n捷徑只新增當日待做事項，時間寫在標題。每次修改後可手動重跑。已匯入項目的日期變更或取消需在手機調整。',
+                              const Text(
+                                '1. 在「提醒事項」建立「客戶工作」列表。在「捷徑」新增或編輯原捷徑，貼上上方的網址，用「取得 URL 的內容」讀取。\n\n'
+                                '2. 對結果「重複每一個項目」。從重複項目取得兩個辭典值，title 是標題，alert 是提示時間。將 alert 用「從輸入取得日期」轉成日期。\n\n'
+                                '3. 在「客戶工作」尋找相同標題的提醒事項，包含已完成項目。找不到才加入新的提醒事項，標題用 title，提示選指定時間並套用剛才的日期。\n\n'
+                                '4. 執行一次並允許網路及提醒事項權限。到「自動化」選特定時間，每天在第一筆行程前立即執行。當天臨時新增行程可手動重跑。\n\n'
+                                '舊版文字捷徑請改用以上步驟，勿同時啟用兩套自動化。已加入手機的項目要在手機上修改或取消。行事曆若也開啟通知，可能會收到兩次提示。',
                                 style: TextStyle(height: 1.55),
+                              ),
+                              TextButton(
+                                onPressed: () => copyLink('reminders.txt'),
+                                child: const Text('複製舊版純文字網址（只顯示時間）'),
                               ),
                             ],
                           ),
@@ -270,12 +282,14 @@ class _WorkSettingsState extends State<WorkSettings> {
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                 ),
                 const Text(
-                  '用逗號分隔，0 表示當天。留空可關閉該類別，手動待辦保留當天。繳費日期依保單推算，請以正式通知為準。',
+                  '用逗號分隔，0 表示當天。留空可關閉該類別，時段保留當天提醒。整天與單次提醒只在當天通知一次。繳費日期依保單推算，請以正式通知為準。',
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
                   initialValue: hour,
-                  decoration: const InputDecoration(labelText: '自動項目時間（台灣）'),
+                  decoration: const InputDecoration(
+                    labelText: '整天與自動項目提醒時間（台灣）',
+                  ),
                   items: [
                     for (int i = 0; i < 24; i++)
                       DropdownMenuItem(
@@ -291,7 +305,7 @@ class _WorkSettingsState extends State<WorkSettings> {
                     child: TextField(
                       controller: e.value,
                       decoration: InputDecoration(
-                        labelText: e.key == '待辦' ? '手動待辦與預約' : e.key,
+                        labelText: e.key == '待辦' ? '時段行程與舊待辦' : e.key,
                       ),
                     ),
                   ),
