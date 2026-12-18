@@ -339,8 +339,9 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         builder: (context) => StatefulBuilder(
             builder: (context, setSheet) => PopScope(canPop:!busy,child:AbsorbPointer(absorbing:busy,child:Padding(
                 padding: EdgeInsets.fromLTRB(
-                    20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
-                child: SingleChildScrollView(
+            14, 16, 14, MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 10),
+            child: Column(mainAxisSize:MainAxisSize.min,children:[
+              Flexible(child:SingleChildScrollView(
                     child: Column(children: [
                   if (row == null)
                     addModalHeader(
@@ -488,24 +489,35 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     final c=itemCode(val(r,'name'));
                     final useBook=r['book']==true;
                     final isWaiver=useBook&&waivers.contains(c);
+                    final open = r['open'] as bool? ?? (r['id']==null);
+                    final name = val(r,'name');
                     return Card(
                       key: (r['cardKey'] as Key?) ?? ObjectKey(r),
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(children: [
-                            Row(children: [
-                              Expanded(
-                                  child: Text('附約 ${i + 1}',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w900))),
-                              IconButton(
-                                  onPressed: () =>
-                                      setSheet(() => riderForms.removeAt(i)),
-                                  icon: const Icon(Icons.delete_outline)),
-                            ]),
-                            TextButton.icon(onPressed:()=>chooseRider(context,r,setSheet,policyJob),icon:const Icon(Icons.search),
-                              label:const Text('選擇安聯附約')),
+                      margin: const EdgeInsets.only(bottom:16),
+                      color: Colors.white, elevation:0, clipBehavior:Clip.antiAlias,
+                      shape: RoundedRectangleBorder(borderRadius:BorderRadius.circular(16),
+                        side:BorderSide(color:open?const Color(0xff348479):const Color(0xffbed4dc))),
+                      child: Column(children:[
+                        Material(color:open?const Color(0xffdef2ee):const Color(0xffedf5f8),
+                          child:ListTile(
+                            contentPadding:const EdgeInsets.symmetric(horizontal:12),
+                            leading:CircleAvatar(radius:16,backgroundColor:const Color(0xff18536a),
+                              child:Text('${i+1}',style:const TextStyle(color:Colors.white,fontSize:14))),
+                            title:Text(name.isEmpty?'新增附約':name,style:const TextStyle(fontWeight:FontWeight.w800)),
+                            subtitle:open?null:Text([
+                              if(val(r,'coverage').isNotEmpty) '保額／份數 ${val(r,'coverage')}',
+                              if(val(r,'premium').isNotEmpty) '$rf $currencyCode ${val(r,'premium')}',
+                            ].join('  ·  ')),
+                            trailing:Icon(open?Icons.expand_less:Icons.expand_more),
+                            onTap:()=>setSheet(()=>r['open']=!open),
+                          )),
+                        if(open) Padding(padding:const EdgeInsets.all(14),child:Column(children:[
+                          Row(children:[
+                            Expanded(child:TextButton.icon(onPressed:()=>chooseRider(context,r,setSheet,policyJob),
+                              icon:const Icon(Icons.search),label:const Text('選擇安聯附約'))),
+                            IconButton(tooltip:'移除附約',onPressed:()=>setSheet(()=>riderForms.removeAt(i)),
+                              icon:const Icon(Icons.delete_outline)),
+                          ]),
                             if(useBook && c.isNotEmpty)Text("$c · ${val(r,'name')}",style:const TextStyle(fontWeight:FontWeight.w700))
                             else field(r['name'] as TextEditingController, '附約名稱 *'),
                             if(!isWaiver)...[
@@ -533,10 +545,16 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             if(useBook && termRated.contains(c) && val(r,'paymentTerm').isEmpty)
                               const Text('試算沿用主約繳費年期。若年期不同，請關閉費率庫，改填實際保費。'),
 
-                          ])),
+                        ])),
+                      ]),
                     );
                   }),
-                    FilledButton.icon(
+                ]))),
+                if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+                const SizedBox(height:8),
+                Row(children:[
+                  Expanded(flex:4,child:FilledButton.icon(
+                    style:FilledButton.styleFrom(backgroundColor:const Color(0xff00786d),padding:const EdgeInsets.symmetric(horizontal:4),minimumSize:const Size(0,48)),
                         onPressed: () {
                         FocusScope.of(context).unfocus();
                         final key = GlobalKey();
@@ -558,13 +576,18 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                           }
                         });
                       },
-                        icon: const Icon(Icons.add),
-                        label: const Text('新增附約')),
-                  const SizedBox(height: 8),
-                  if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
-                  OutlinedButton.icon(onPressed:busy?null:()=>save(context,setSheet,preview:true),icon:const Icon(Icons.calculate_outlined),label:const Text('試算本期保費')),
-                  FilledButton(onPressed:busy?null:()=>save(context,setSheet),child:Text(busy?'儲存中…':'儲存保單')),
-                ])))))));
+                    icon:const Icon(Icons.add,size:18),
+                    label:const FittedBox(child:Text('新增附約')))),
+                  const SizedBox(width:6),
+                  Expanded(flex:2,child:OutlinedButton(
+                    style:OutlinedButton.styleFrom(padding:EdgeInsets.zero,minimumSize:const Size(0,48)),
+                    onPressed:busy?null:()=>save(context,setSheet,preview:true),child:const Text('試算'))),
+                  const SizedBox(width:6),
+                  Expanded(flex:4,child:FilledButton(
+                    style:FilledButton.styleFrom(padding:const EdgeInsets.symmetric(horizontal:4),minimumSize:const Size(0,48)),
+                    onPressed:busy?null:()=>save(context,setSheet),child:FittedBox(child:Text(busy?'儲存中…':'儲存保單')))),
+                ]),
+              ]))))));
     if((saved==true || policyId!=null) && mounted)await load();
   }
 
@@ -602,28 +625,25 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             return Card(
                                 child: ListTile(
                                     onTap: () => edit(row),
-                                    leading: const CircleAvatar(
-                                        child:
-                                            Icon(Icons.description_outlined)),
+
                                     title: Text(textOf(row['product_name']),
                                         style: const TextStyle(
                                             fontWeight: FontWeight.w900)),
-                                    subtitle: Text([
-                                      textOf(row['insurer']),
-                                      if(row['occupation_class']!=null)'核定職業等級  第 ${row['occupation_class']} 類',
-                                      '主約保額  $code ${moneyText(numOf(row['coverage_amount']))}',
-                                      '${premiumLabel(f)}  $code ${moneyText(amountOf(row))}',
-                                      if(code!='TWD')'匯率 ${row['exchange_rate']}  ·  主約${f=='躉繳'?'躉繳':'年繳'} NTD ${moneyText(twdOf(row))}',
-                                      textOf(row['policy_status']),
-                                      textOf(row['maturity_date']).isEmpty
-                                          ? ''
-                                          : '主約滿期 ${textOf(row['maturity_date'])}',
-                                      '附約 $riderCount 個${row['riders_continue_after_maturity'] == true ? '・主約滿期後仍需繳費' : ''}',
-                                      if(row['quote_profile']?['same']==false)"被保險人 ${row['insured_name']??''} · 要保人 ${row['quote_profile']['ownerName']??''}",
-                                      for(final r in attached(row))riderLine(r,code),
-
-                                      if(riderCount>0)'有效主附約合計（NTD）\n年繳 ${moneyText(subtotal.$1)}  ·  躉繳 ${moneyText(subtotal.$2)}',
-                                    ].where((e) => e.isNotEmpty).join('\n')),
+              subtitle:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+                const SizedBox(height:4),
+                Wrap(spacing:14,children:[
+                  Text('主約保額 $code ${moneyText(numOf(row['coverage_amount']))}'),
+                  Text('主約${premiumLabel(f)} $code ${moneyText(amountOf(row))}'),
+                  if(textOf(row['policy_status'])!='有效')Text(textOf(row['policy_status'])),
+                ]),
+                const SizedBox(height:8),
+                DefaultTextStyle.merge(style:const TextStyle(color:Color(0xff006e63),fontWeight:FontWeight.w800),
+                  child:Wrap(spacing:14,children:[
+                    Text('附約 $riderCount 筆'),
+                    Text('年繳合計 NTD ${moneyText(subtotal.$1)}'),
+                    if(subtotal.$2>0)Text('躉繳合計 NTD ${moneyText(subtotal.$2)}'),
+                  ])),
+              ]),
                                     trailing: PopupMenuButton<String>(
                                         onSelected: (v) async {
                                           if (v == 'edit')
