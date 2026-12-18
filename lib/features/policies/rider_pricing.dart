@@ -92,6 +92,7 @@ void initPricing(Map<String, dynamic> r, Map? saved, String date) {
   final spec = saved ?? const {};
   r['auto'] = saved != null;
   r['sex'] = spec['sex'] ?? '不分性別';
+  r['jobFixed'] = saved != null;
   r['job'] = spec['job'] ?? 0;
   for (final key in ['version', 'start', 'age', 'unit', 'rates']) {
     r[key] = TextEditingController(
@@ -271,11 +272,14 @@ Future<void> chooseRider(
   BuildContext context,
   Map r,
   StateSetter redraw,
+  int policyJob,
 ) async {
   final selected = await chooseAgency(context, main: false);
   if (selected != null && context.mounted && val(r, 'name') != selected)
     redraw(() {
       control(r, 'name').text = selected;
+      r['jobFixed'] = false;
+      r['job'] = byJob(selected) ? policyJob : 0;
       control(r, 'rates').clear();
       control(r, 'version').clear();
       r['validatedFor'] = null;
@@ -512,6 +516,7 @@ class PricingFields extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<int>(
+            key: ValueKey(r['job']),
             initialValue: r['job'],
             decoration: const InputDecoration(labelText: '核定職業類別'),
             items: List.generate(
@@ -522,7 +527,11 @@ class PricingFields extends StatelessWidget {
               ),
             ),
             onChanged: (v) {
-              if (v != null) redraw(() => r['job'] = v);
+              if (v != null)
+                redraw(() {
+                  r['job'] = v;
+                  r['jobFixed'] = true;
+                });
             },
           ),
           const SizedBox(height: 12),

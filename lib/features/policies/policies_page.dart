@@ -10,6 +10,14 @@ import '../../core/widgets/common_widgets.dart';
 import '../../core/data/repo.dart';
 import '../../core/utils/text_utils.dart';
 
+Widget occupationClassField(int value, ValueChanged<int> change,{String label='職業等級'}) =>
+  Padding(padding:const EdgeInsets.only(bottom:12),child:DropdownButtonFormField<int>(
+    key:ValueKey((label,value)),initialValue:value,isExpanded:true,
+    decoration:InputDecoration(labelText:label,border:const OutlineInputBorder()),
+    items:List.generate(7,(i)=>DropdownMenuItem<int>(value:i,child:Text(i==0?'未設定':'第 $i 類'))),
+    onChanged:(v){if(v!=null)change(v);},
+  ));
+
 class PoliciesPage extends StatefulWidget {
   const PoliciesPage({super.key});
   @override
@@ -143,6 +151,10 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
 
   Future<void> edit([Map<String, dynamic>? row]) async {
     final product = TextEditingController(text: textOf(row?['product_name']));
+    final customerJob=(widget.customer['occupation_class'] as int?)??0;
+    final initialJob=row==null?customerJob:((row['occupation_class'] as int?)??0);
+    int policyJob=initialJob;
+    bool manualProduct=product.text.isNotEmpty&&!agencyMain.containsValue(product.text)&&!olderMain.containsValue(product.text);
     const insurer='安聯人壽';
     String frequency = textOf(row?['payment_frequency']).isNotEmpty
         ? textOf(row?['payment_frequency'])
@@ -191,6 +203,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         'notes': TextEditingController(text: textOf(r['notes'])),
       });
       initPricing(riderForms.last,r['pricing_spec'] as Map?,effective.text);
+      if(r['pricing_spec']==null&&byJob(val(riderForms.last,'name')))riderForms.last['job']=policyJob;
     }
 
     String? policyId=row?['id']?.toString();
@@ -232,7 +245,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         });
       }
       final values=<String,dynamic>{
-        'customer_id':customerId,'product_name':product.text.trim(),'insurer':insurer,
+        'occupation_class':policyJob==0?null:policyJob,'customer_id':customerId,'product_name':product.text.trim(),'insurer':insurer,
         'payment_frequency':frequency,'payment_method':frequency,'policy_status':policyStatus,
         ...premiumValues(amount,frequency,currencyCode,rate),
         'coverage_amount':numOf(coverage.text),'effective_date':blank(effective.text),
@@ -288,6 +301,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                       '新增保單｜${textOf(widget.customer['name'])}',
                       () =>
                           [
+                            if(policyJob!=initialJob)policyJob.toString(),
                             product.text,
                             premium.text,
                             coverage.text,
@@ -300,13 +314,26 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                   else
                     addModalHeader(context,'編輯保單',()=>true),
                   const SizedBox(height: 18),
-                  Align(alignment:Alignment.centerLeft,child:TextButton.icon(
-                    icon:const Icon(Icons.search),label:const Text('選擇安聯主約'),
-                    onPressed:()async{
-                      final name=await chooseAgency(context,main:true);
-                      if(name!=null && context.mounted)setSheet(()=>product.text=name);
-                    })),
-                  field(product, '主約 / 商品名稱 *'),
+                  InkWell(onTap:()async{
+                    final name=await chooseAgency(context,main:true);
+                    if(name!=null&&context.mounted)setSheet((){product.text=name;manualProduct=false;});
+                  },child:InputDecorator(
+                    isEmpty:product.text.isEmpty||manualProduct,
+                    decoration:const InputDecoration(labelText:'主約商品 *',floatingLabelBehavior:FloatingLabelBehavior.always,border:OutlineInputBorder(),suffixIcon:Icon(Icons.arrow_drop_down)),
+                    child:Text(product.text.isEmpty||manualProduct?'選擇安聯主約或搜尋代碼':product.text),
+                  )),
+                  if(!manualProduct)Align(alignment:Alignment.centerRight,child:TextButton.icon(
+                    onPressed:()=>setSheet(()=>manualProduct=true),
+                    icon:const Icon(Icons.edit_outlined,size:17),label:const Text('手動輸入或補充型別'))),
+                  if(manualProduct)const SizedBox(height:12),
+                  if(manualProduct)field(product,'主約 / 商品名稱 *'),
+                  occupationClassField(policyJob,(v)=>setSheet((){
+                    policyJob=v;
+                    for(final r in riderForms){
+                      if(r['jobFixed']!=true&&byJob(val(r,'name')))r['job']=v;
+                    }
+                  }),label:'主約被保險人職業等級'),
+                  if(customerJob>0)Align(alignment:Alignment.centerLeft,child:Text('客戶資料為第 $customerJob 類，請核對本單核定職等。')),
                   const ListTile(leading:Icon(Icons.verified_outlined),title:Text('安聯人壽'),subtitle:Text('附約沿用主約幣別及匯率')),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
@@ -440,7 +467,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                       setSheet(() => riderForms.removeAt(i)),
                                   icon: const Icon(Icons.delete_outline)),
                             ]),
-                            TextButton.icon(onPressed:()=>chooseRider(context,r,setSheet),icon:const Icon(Icons.search),
+                            TextButton.icon(onPressed:()=>chooseRider(context,r,setSheet,policyJob),icon:const Icon(Icons.search),
                               label:const Text('選擇安聯附約')),
                             field(r['name'] as TextEditingController, '附約名稱 *'),
                             Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:()=>unitsDialog(context,r),icon:const Icon(Icons.calculate_outlined),label:const Text('單位數 × 每單位保額'))),
@@ -520,6 +547,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                             fontWeight: FontWeight.w900)),
                                     subtitle: Text([
                                       textOf(row['insurer']),
+                                      if(row['occupation_class']!=null)'核定職業等級  第 ${row['occupation_class']} 類',
                                       '主約保額  $code ${moneyText(numOf(row['coverage_amount']))}',
                                       '${premiumLabel(f)}  $code ${moneyText(amountOf(row))}',
                                       if(code!='TWD')'匯率 ${row['exchange_rate']}  ·  主約${f=='躉繳'?'躉繳':'年繳'} NTD ${moneyText(twdOf(row))}',
