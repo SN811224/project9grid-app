@@ -193,8 +193,6 @@ class _BookPageState extends State<_BookPage> {
                 .toList();
             final source = b['source_ref'].toString();
             final warnings = <String, String>{
-              'FIR': '第 2～6 類僅收錄續期保費。',
-              'MBR': '第 2～6 類未取得獨立續期表。',
               'DDAR3': '查詢頁未回傳獨立續期表。',
               'DDNR2': '查詢頁未回傳獨立續期表。',
               'HMRA': '依 Agency 報酬表保留，這次總表未列。',
