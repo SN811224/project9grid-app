@@ -1,7 +1,7 @@
 import '../../core/black_diamond.dart';
 import '../../core/preferences.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'special_gifts.dart';
 
 import 'gift_repository.dart';
 import 'customer_gift_page.dart';
@@ -17,7 +17,6 @@ class GiftManagementPage extends StatefulWidget {
 class _GiftManagementPageState extends State<GiftManagementPage> {
   final GiftRepository repo = GiftRepository();
 
-  final NumberFormat currency = NumberFormat.decimalPattern('zh_TW');
 
   Map<String,GiftDeliveryRecord> deliveries={};
   int get sent=>families.where((f)=>deliveries[f.familyId]?.delivered==true).length;
@@ -446,11 +445,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
   Widget tierCard(int i) {
     final name = tierNames[i];
     final palette = GiftPalette.of(name);
-    final diamond = name == BlackDiamond.name;
     final count = families.where((f) => f.tierName == name).length;
-    final thresholds = Preferences.values;
-    final hint = i == 0 ? '未達金級' :
-        '年繳達 ${currency.format(thresholds[5+i])} 元\n或躉繳達 ${currency.format(thresholds[8+i])} 元';
     final tile = ListTile(
       title: Row(children:[
         Icon(palette.icon,color:palette.ink,size:21),
@@ -458,9 +453,6 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
         Flexible(child:Text(name,style:TextStyle(color:palette.ink,
           fontWeight:FontWeight.w800,letterSpacing:.8))),
       ]),
-      subtitle: Text(hint,style:TextStyle(height:1.45,
-        color:diamond ? BlackDiamond.text : palette.ink)),
-      isThreeLine:i>0,
       trailing: Row(mainAxisSize:MainAxisSize.min,children:[
         Text(loading?'…':'$count 戶',style:TextStyle(fontSize:16,fontWeight:FontWeight.w800,
           color:palette.ink)),
@@ -520,6 +512,9 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
           giftEntryCard(icon:Icons.people_alt_rounded,title:'客戶送禮',subtitle:'分級、查詢家庭與勾選送禮進度',onTap:()=>openCustomers('送禮進度')),
           giftEntryCard(icon:Icons.handshake_rounded,title:'經營送禮',subtitle:'查看經營名單及待送人員',onTap:(){
             Navigator.push(context,MaterialPageRoute(builder:(_)=>const GiftDeliveryProgressPage(personType:'prospect',title:'經營送禮進度')));
+          }),
+          giftEntryCard(icon:Icons.card_giftcard_rounded,title:'指定送禮',subtitle:'自選收禮人，追蹤每次發放進度',onTap:(){
+            Navigator.push(context,MaterialPageRoute(builder:(_)=>const SpecialGiftsPage()));
           }),
           const SizedBox(height:16),
           const Text('家庭級距',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800,color:ink)),
