@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'premium_engine.dart';
 import 'quote_ui.dart';
 import 'rate_books.dart';
@@ -506,7 +507,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             title:Text(name.isEmpty?'新增附約':name,style:const TextStyle(fontWeight:FontWeight.w800)),
                             subtitle:open?null:Text([
                               if(val(r,'coverage').isNotEmpty) '保額／份數 ${val(r,'coverage')}',
-                              if(val(r,'premium').isNotEmpty) '$rf $currencyCode ${val(r,'premium')}',
+                              if(!useBook && r['auto']!=true && val(r,'premium').isNotEmpty) '$rf $currencyCode ${val(r,'premium')}',
                             ].join('  ·  ')),
                             trailing:Icon(open?Icons.expand_less:Icons.expand_more),
                             onTap:()=>setSheet(()=>r['open']=!open),
@@ -526,6 +527,30 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                 r['coverage'] as TextEditingController, useBook?'附約保額（元）':'附約保額／份數',
                                 keyboardType: const TextInputType.numberWithOptions(decimal:true)),
                             ]else const SizedBox(height:12),
+                            if(useBook || r['auto']==true)
+                              ListenableBuilder(
+                                listenable:Listenable.merge([
+                                  effective,years,quote.insuredBirth,
+                                  if(isWaiver)...[premium,quote.ownerBirth,quote.annualBase],
+                                  for(final form in (isWaiver?riderForms:[r]))
+                                    ...form.values.whereType<TextEditingController>(),
+                                ]),
+                                builder:(_,__)=>_LivePremium(calculate:() async {
+                                  final cover=moneyInput(val(r,'coverage'));
+                                  if(!isWaiver && (cover==null || cover<=0))return '輸入保額後顯示$rf保費';
+                                  final main=moneyInput(premium.text);
+                                  if(isWaiver && main==null)return '請先填寫主約保費';
+                                  final forms=isWaiver?List.of(riderForms):[r];
+                                  final specs=await quote.generate(forms,currencyCode,frequency,main??0.0,effective.text,
+                                    mainTerm:frequency=='躉繳'?'':years.text.trim());
+                                  final spec=specs[forms.indexOf(r)];
+                                  if(spec==null)return '請確認費率設定';
+                                  final result=quoteRider(spec,cover??0.0);
+                                  final price=result.price;
+                                  if(price==null)return result.label;
+                                  return '預估$rf保費   $currencyCode ${moneyText(price)}';
+                                }),
+                              ),
                             DropdownButtonFormField<String>(
                                 initialValue: rf,
                                 decoration: const InputDecoration(
@@ -666,4 +691,57 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                             ])));
                     })));
   }
+}
+
+class _LivePremium extends StatefulWidget {
+  const _LivePremium({required this.calculate});
+  final Future<String> Function() calculate;
+  @override
+  State<_LivePremium> createState()=>_LivePremiumState();
+}
+
+class _LivePremiumState extends State<_LivePremium> {
+  Timer? timer;
+  int revision=0;
+  String message='';
+  @override
+  void initState(){
+    super.initState();
+    schedule();
+  }
+  @override
+  void didUpdateWidget(_LivePremium old){
+    super.didUpdateWidget(old);
+    schedule();
+  }
+  void schedule(){
+    timer?.cancel();
+    final request=++revision;
+    message='試算中…';
+    timer=Timer(const Duration(milliseconds:220),() async {
+      String next;
+      try {
+        next=await widget.calculate();
+      } on FormatException catch(e){
+        next=e.message.replaceFirst(RegExp(r'^附約 [0-9]+ '),'');
+      } catch(_){
+        next='無法試算，請檢查連線或費率設定';
+      }
+      if(mounted && request==revision)setState(()=>message=next);
+    });
+  }
+  @override
+  void dispose(){
+    timer?.cancel();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context)=>Container(
+    width:double.infinity,
+    margin:const EdgeInsets.only(bottom:16),
+    padding:const EdgeInsets.all(12),
+    decoration:BoxDecoration(color:const Color(0xffdef2ee),borderRadius:BorderRadius.circular(12)),
+    child:Semantics(liveRegion:true,child:Text(message,style:const TextStyle(
+      color:Color(0xff006558),fontSize:16,fontWeight:FontWeight.w800))),
+  );
 }
