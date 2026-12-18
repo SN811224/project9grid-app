@@ -1,3 +1,4 @@
+import '../../core/black_diamond.dart';
 import '../../core/preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -336,6 +337,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
                     ),
                   ),
                 ),
+                if(family.tierName==BlackDiamond.name)const DiamondBadge() else
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -502,6 +504,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
                                         ),
                                       ),
                                     ),
+                                    if(family.tierName==BlackDiamond.name)const DiamondBadge() else
                                     Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 10,
@@ -545,6 +548,43 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
           },
         );
       },
+    );
+  }
+
+  Widget tierCard(int i) {
+    final name = tierNames[i];
+    final diamond = name == BlackDiamond.name;
+    final count = families.where((f) => f.tierName == name).length;
+    final thresholds = Preferences.values;
+    final hint = i == 0 ? '未達金級' :
+        '年繳達 ${currency.format(thresholds[5+i])} 元\n或躉繳達 ${currency.format(thresholds[8+i])} 元';
+    final tile = ListTile(
+      title: diamond ? const Row(children:[
+        Icon(Icons.diamond_outlined,color:BlackDiamond.champagne,size:21),
+        SizedBox(width:6),
+        Flexible(child:Text(BlackDiamond.name,style:TextStyle(color:BlackDiamond.champagne,
+          fontWeight:FontWeight.w800,letterSpacing:.8))),
+      ]) : Text(name,style:const TextStyle(fontWeight:FontWeight.w800,color:ink)),
+      subtitle: Text(hint,style:TextStyle(height:1.45,
+        color:diamond ? BlackDiamond.text : null)),
+      isThreeLine:i>0,
+      trailing: Row(mainAxisSize:MainAxisSize.min,children:[
+        Text(loading?'…':'$count 戶',style:TextStyle(fontSize:16,fontWeight:FontWeight.w800,
+          color:diamond ? BlackDiamond.champagne : teal)),
+        Icon(Icons.chevron_right_rounded,color:diamond ? BlackDiamond.champagne : teal,size:20),
+      ]),
+      onTap:() async {
+        await Navigator.push(context,MaterialPageRoute(builder:(_)=>CustomerGiftPage(initialTier:name)));
+        if(mounted)await load();
+      },
+    );
+    if(!diamond)return Card(child:tile);
+    return Card(
+      clipBehavior:Clip.antiAlias,
+      color:BlackDiamond.charcoal,
+      shape:BlackDiamond.cardShape,
+      child:Ink(decoration:const BoxDecoration(gradient:BlackDiamond.surface),
+        child:tile),
     );
   }
 
@@ -596,19 +636,9 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
             Navigator.push(context,MaterialPageRoute(builder:(_)=>const GiftDeliveryProgressPage(personType:'prospect',title:'經營送禮進度')));
           }),
           const SizedBox(height:16),
-          Row(children:[const Expanded(child:Text('家庭級距',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800,color:ink))),
-            TextButton.icon(onPressed:()async{
-              final result=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>const SettingsPage()));
-              if(result==true && mounted)await load();
-            },icon:const Icon(Icons.tune),label:const Text('設定'))]),
-          for(int i=3;i>=0;i--)Card(child:ListTile(
-            title:Text(tierNames[i],style:const TextStyle(fontWeight:FontWeight.w800)),
-            subtitle:Text(i==0?'未達金級': '年繳達 ${currency.format(Preferences.values[5+i])} 元\n躉繳達 ${currency.format(Preferences.values[8+i])} 元'),
-            trailing:Text('${families.where((f)=>f.tierName==tierNames[i]).length} 戶',style:const TextStyle(fontWeight:FontWeight.bold,color:teal)),
-            onTap:()async{
-              await Navigator.push(context,MaterialPageRoute(builder:(_)=>CustomerGiftPage(initialTier:tierNames[i])));
-              if(mounted)await load();
-            })),
+          const Text('家庭級距',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800,color:ink)),
+          const SizedBox(height:8),
+          for(int i=3;i>=0;i--)tierCard(i),
         ])),
     );
   }

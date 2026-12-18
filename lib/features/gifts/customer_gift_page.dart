@@ -1,3 +1,4 @@
+import '../../core/black_diamond.dart';
 import '../../core/preferences.dart';
 import '../../core/money.dart';
 import 'package:flutter/material.dart';
@@ -196,6 +197,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
   }
 
   Widget tierBadge(String tier) {
+    if(tier==BlackDiamond.name)return const DiamondBadge();
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: 12,
@@ -226,8 +228,9 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
       LinearProgressIndicator(value:progress,minHeight:6,color:const Color(0xFF82E6D0),backgroundColor:Colors.white24),
       const SizedBox(height:12),
       for(final tier in tierNames.reversed)
-        Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Row(children:[
-          Expanded(child:Text(tier)),
+        Padding(padding:const EdgeInsets.symmetric(vertical:4),child:OverflowBar(
+          alignment:MainAxisAlignment.spaceBetween,spacing:8,overflowSpacing:4,children:[
+          if(tier==BlackDiamond.name)const DiamondBadge() else Text(tier),
           Text('已送 ${families.where((f)=>f.tierName==tier && delivered(f.familyId)).length} / ${families.where((f)=>f.tierName==tier).length} 戶'),
         ]))
     ]));
@@ -237,6 +240,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     final isDelivered = delivered(family.familyId);
 
     return Card(
+      shape:family.tierName==BlackDiamond.name?BlackDiamond.cardShape:null,
       margin: const EdgeInsets.only(bottom: 12),
       child: CheckboxListTile(
         value: isDelivered,
@@ -523,6 +527,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     return InkWell(
         onTap: () => openFamilyEditor(family: family),
         child: Card(
+          shape:family.tierName==BlackDiamond.name?BlackDiamond.cardShape:null,
           margin: const EdgeInsets.only(bottom: 12),
           child: Padding(
             padding: const EdgeInsets.all(18),
@@ -612,11 +617,21 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: filters.map((filter) {
+                  final diamond=filter==BlackDiamond.name;
+                  final selected=selectedFilter==filter;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
                       label: Text(filter),
-                      selected: selectedFilter == filter,
+                      selected: selected,
+                      avatar:diamond?Icon(Icons.diamond_outlined,size:18,
+                        color:selected?BlackDiamond.champagne:BlackDiamond.charcoal):null,
+                      showCheckmark:diamond?false:null,
+                      backgroundColor:diamond?const Color(0xFFFFF8E9):null,
+                      selectedColor:diamond?BlackDiamond.charcoal:null,
+                      side:diamond?const BorderSide(color:BlackDiamond.edge):null,
+                      labelStyle:diamond?TextStyle(fontWeight:FontWeight.w800,
+                        color:selected?BlackDiamond.champagne:BlackDiamond.charcoal):null,
                       onSelected: (_) {
                         setState(() {
                           selectedFilter = filter;
