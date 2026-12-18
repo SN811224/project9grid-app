@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/preferences.dart';
 import 'gift_repository.dart';
@@ -22,6 +23,75 @@ int _qty(Iterable<_Row> rows) =>
 List<_Row> _people(_Row list) => (list['recipients'] as List).cast<_Row>();
 bool _matches(String s, String q) =>
     s.toLowerCase().contains(q.trim().toLowerCase());
+int? _capacity(String value) {
+  final n = int.tryParse(value.trim());
+  return n != null && n > 0 && n <= 2147483647 ? n : null;
+}
+
+int? _remaining(int? total, Iterable<_Row> rows) =>
+    total == null ? null : total - _qty(rows);
+bool _complete(_Row g) {
+  final rows = _people(g);
+  return rows.isNotEmpty &&
+      rows.every(_sent) &&
+      (_remaining(g['total_quantity'], rows) ?? 0) == 0;
+}
+
+class _Stock extends StatelessWidget {
+  const _Stock(this.total, this.people);
+  final int? total;
+  final Iterable<_Row> people;
+  @override
+  Widget build(BuildContext context) {
+    final left = _remaining(total, people);
+    final over = left != null && left < 0;
+    Widget cell(String label, String value, {Color color = ink}) => Expanded(
+      child: Column(
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 13, color: Color(0xff476172)),
+            ),
+          ),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xffedf6f6),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          cell('總數量', total == null ? '未設定' : '$total 份'),
+          cell('已選人數', '${people.length} 人'),
+          cell('已分配', '${_qty(people)} 份'),
+          cell(
+            over ? '超出數量' : '剩餘可分',
+            left == null ? '—' : '${left.abs()} 份',
+            color: over ? const Color(0xffad303b) : teal,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 String _summary(_Row list) {
   final all = _people(list), done = all.where(_sent);
   return '已發 ${done.length} / ${all.length} 人　待發 ${all.length - done.length} 人';
@@ -159,7 +229,11 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
         .toList();
     final all = gifts.expand(_people).toList();
     final pending = all.where((p) => !_sent(p));
-    final active = gifts.where((g) => _people(g).any((p) => !_sent(p))).length;
+    final active = gifts.where((g) => !_complete(g)).length;
+    final free = gifts.fold<int>(
+      0,
+      (n, g) => n + (_remaining(g['total_quantity'], _people(g)) ?? 0),
+    );
     return Scaffold(
       appBar: AppBar(
         title: const Text('指定送禮'),
@@ -200,6 +274,7 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
                         ),
                         const SizedBox(height: 6),
                         Text('進行中 $active 筆　已完成 ${gifts.length - active} 筆'),
+                        if (free > 0) Text('另有 $free 份尚未分配'),
                       ],
                     ),
                   ),
@@ -250,15 +325,16 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
                               ),
                             ),
                           ),
-                          if (sent == people.length)
+                          if (_complete(g))
                             const Icon(Icons.check_circle, color: teal),
                           const Icon(Icons.chevron_right, color: ink),
                         ],
                       ),
-                      Text("共 ${_qty(people)} 份"),
+                      const SizedBox(height: 8),
+                      _Stock(g['total_quantity'], people),
                       const SizedBox(height: 10),
                       LinearProgressIndicator(
-                        value: sent / people.length,
+                        value: people.isEmpty ? 0.0 : sent / people.length,
                         color: teal,
                         minHeight: 6,
                         borderRadius: BorderRadius.circular(6),
@@ -420,8 +496,10 @@ class _DistributionState extends State<_Distribution> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          _Stock(gift['total_quantity'], all),
+                          const SizedBox(height: 10),
                           Text(
-                            "已發 ${_qty(done)} / ${_qty(all)} 份",
+                            '已發 ${_qty(done)} 份　待發 ${_qty(all) - _qty(done)} 份',
                           ),
                           const SizedBox(height: 8),
                           FittedBox(
@@ -436,7 +514,7 @@ class _DistributionState extends State<_Distribution> {
                           ),
                           const SizedBox(height: 10),
                           LinearProgressIndicator(
-                            value: done.length / all.length,
+                            value: all.isEmpty ? 0.0 : done.length / all.length,
                             color: const Color(0xff82e6d0),
                             backgroundColor: Colors.white24,
                             minHeight: 6,
@@ -469,12 +547,20 @@ class _DistributionState extends State<_Distribution> {
                           ),
                       ],
                     ),
-                    const Text(
-                      '勾選記錄今天發放，點日期可修改。',
-                      style: TextStyle(color: ink),
-                    ),
+                    if (all.isEmpty)
+                      FilledButton.icon(
+                        onPressed: busy ? null : edit,
+                        icon: const Icon(Icons.group_add),
+                        label: const Text('加入收禮人'),
+                      )
+                    else
+                      const Text(
+                        '勾選記錄今天發放，點日期可修改。',
+                        style: TextStyle(color: ink),
+                      ),
                     const SizedBox(height: 8),
-                    if (rows.isEmpty) const Center(child: Text('這裡沒有符合的收禮人')),
+                    if (rows.isEmpty && all.isNotEmpty)
+                      const Center(child: Text('這裡沒有符合的收禮人')),
                   ],
                 );
               final p = rows[i - 1], sent = _sent(p);
@@ -547,6 +633,15 @@ class _EditorState extends State<_Editor> {
   final repo = GiftRepository();
   late String name = widget.gift?['gift_name'] ?? '';
   late String note = widget.gift?['note'] ?? '';
+  late String stock = widget.gift?['total_quantity']?.toString() ?? '';
+  int? get total => _capacity(stock);
+  bool get full => total != null && _qty(chosen) >= total!;
+  String? get warning {
+    if (stock.isNotEmpty && total == null) return '總數量請輸入正整數';
+    final free = _remaining(total, chosen);
+    return free != null && free < 0 ? '超出 ${-free} 份，請調整總數量或收禮份數' : null;
+  }
+
   late List<_Row> chosen = widget.gift == null
       ? []
       : [
@@ -569,7 +664,7 @@ class _EditorState extends State<_Editor> {
     FocusScope.of(context).unfocus();
     final next = await Navigator.push<List<_Row>>(
       context,
-      MaterialPageRoute(builder: (_) => _Picker(chosen)),
+      MaterialPageRoute(builder: (_) => _Picker(chosen, total)),
     );
     if (mounted && next != null) update(() => chosen = next);
   }
@@ -623,8 +718,9 @@ class _EditorState extends State<_Editor> {
 
   Future<void> save() async {
     if (busy) return;
-    if (name.trim().isEmpty || chosen.isEmpty) {
-      setState(() => error = '請填寫禮物名稱並選擇收禮人');
+    if (warning != null) return;
+    if (name.trim().isEmpty || (chosen.isEmpty && total == null)) {
+      setState(() => error = '請填寫禮物名稱，並輸入總數量或選擇收禮人');
       return;
     }
     setState(() {
@@ -634,6 +730,7 @@ class _EditorState extends State<_Editor> {
     try {
       final saved = await _write(repo, widget.gift, {
         'gift_name': name.trim(),
+        'total_quantity': total,
         // The existing schema requires a date on insert. Leave saved dates untouched.
         if (widget.gift == null) 'gift_date': _today(),
         'note': note.trim(),
@@ -674,17 +771,18 @@ class _EditorState extends State<_Editor> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (error != null)
-                  Text(error!, style: const TextStyle(color: Colors.red)),
+                _Stock(total, chosen),
+                const SizedBox(height: 6),
+                if (warning != null || error != null)
+                  Text(
+                    warning ?? error!,
+                    style: const TextStyle(color: Colors.red),
+                  ),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: busy ? null : save,
-                    child: Text(
-                      busy
-                          ? '儲存中…'
-                          : '儲存名單　${chosen.length} 人 · ${_qty(chosen)} 份',
-                    ),
+                    onPressed: busy || warning != null ? null : save,
+                    child: Text(busy ? '儲存中…' : '儲存名單'),
                   ),
                 ),
               ],
@@ -708,6 +806,19 @@ class _EditorState extends State<_Editor> {
               ),
               const SizedBox(height: 16),
               TextFormField(
+                initialValue: stock,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(
+                  labelText: '禮物總數量',
+                  hintText: '例如 15',
+                  suffixText: '份',
+                ),
+                onChanged: (v) => update(() => stock = v),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
                 initialValue: note,
                 maxLines: 2,
                 decoration: const InputDecoration(
@@ -723,7 +834,7 @@ class _EditorState extends State<_Editor> {
                 label: const Text('選擇成交與經營客戶'),
               ),
               OutlinedButton.icon(
-                onPressed: friend,
+                onPressed: full ? null : friend,
                 icon: const Icon(Icons.person_add_alt),
                 label: const Text('加入名單外的朋友'),
               ),
@@ -750,7 +861,9 @@ class _EditorState extends State<_Editor> {
                         Text("${p['qty']}", style: _bold),
                         IconButton(
                           tooltip: '增加一份',
-                          onPressed: () => update(() => p['qty']++),
+                          onPressed: full
+                              ? null
+                              : () => update(() => p['qty']++),
                           icon: const Icon(Icons.add_circle_outline),
                         ),
                         IconButton(
@@ -776,7 +889,8 @@ class _EditorState extends State<_Editor> {
 }
 
 class _Picker extends StatefulWidget {
-  const _Picker(this.initial);
+  const _Picker(this.initial, this.total);
+  final int? total;
   final List<_Row> initial;
   @override
   State<_Picker> createState() => _PickerState();
@@ -888,9 +1002,20 @@ class _PickerState extends State<_Picker> {
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-          child: FilledButton(
-            onPressed: () => Navigator.pop(context, selected.values.toList()),
-            child: Text('確認名單　共 ${selected.length} 人'),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _Stock(widget.total, selected.values),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () =>
+                      Navigator.pop(context, selected.values.toList()),
+                  child: const Text('確認名單'),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -958,12 +1083,21 @@ class _PickerState extends State<_Picker> {
                           ? null
                           : (v) => setState(() {
                               if (v == true) {
-                                selected[key] = widget.initial.firstWhere(
+                                final candidate = widget.initial.firstWhere(
                                   (x) => x['key'] == key,
                                   orElse: () => Map<String, dynamic>.of(p)
                                     ..remove('suffix')
                                     ..remove('status'),
                                 );
+                                final left = _remaining(
+                                  widget.total,
+                                  selected.values,
+                                );
+                                if (left != null && candidate['qty'] > left) {
+                                  _notice(context, '剩餘數量不足，請先調整名單或總數量');
+                                  return;
+                                }
+                                selected[key] = candidate;
                               } else {
                                 selected.remove(key);
                               }
