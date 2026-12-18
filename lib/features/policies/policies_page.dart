@@ -1,3 +1,4 @@
+import 'rate_books.dart';
 import 'rider_pricing.dart';
 import '../../core/money.dart';
 import '../../core/preferences.dart';
@@ -56,7 +57,7 @@ class _PoliciesPageState extends State<PoliciesPage>
         .where((c) => k.isEmpty || textOf(c['name']).toLowerCase().contains(k))
         .toList();
     return Scaffold(
-        appBar: AppBar(title: const Text('保單管理')),
+        appBar: AppBar(actions:[rateBookButton(context)],title: const Text('保單管理')),
         body: Column(children: [
           Container(
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
@@ -509,7 +510,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
   Widget build(BuildContext context) {
     final sum=totals(rows,rows.expand((r)=>attached(r)));
     return Scaffold(
-        appBar: AppBar(title: Text('${textOf(widget.customer['name'])}｜保單')),
+        appBar: AppBar(actions:[rateBookButton(context)],title: Text('${textOf(widget.customer['name'])}｜保單')),
         floatingActionButton: FloatingActionButton.extended(
             onPressed: () => edit(),
             icon: const Icon(Icons.add),
