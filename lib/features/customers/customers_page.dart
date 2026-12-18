@@ -345,9 +345,9 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
     'occupation_class':'職業等級','occupation':'原職業紀錄','notes':'備註',
   };
 
-  Future<void> editProfile([String? only]) async {
+  Future<void> editProfile() async {
     final draft=Map<String,dynamic>.of(detailCustomer);
-    final keys=only==null?labels.keys.toList():<String>[only];
+    final keys=labels.keys.toList();
     final form=GlobalKey<FormState>();
     String? problem;
     bool saving=false;
@@ -381,7 +381,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
             onChanged:(v)=>draft[k]=v==''?null:v,
           );
           return TextFormField(
-            initialValue:textOf(detailCustomer[k]),autofocus:only!=null,
+            initialValue:textOf(detailCustomer[k]),
             keyboardType:k=='phone'?TextInputType.phone:k=='notes'?TextInputType.multiline:TextInputType.text,
             maxLines:k=='notes'?4:1,
             decoration:InputDecoration(labelText:labels[k],border:const OutlineInputBorder(),
@@ -399,7 +399,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
         return PopScope(canPop:!saving,child:AlertDialog(
           scrollable:true,
           title:Row(children:[
-            Expanded(child:Text(only==null?'編輯客戶資料':'修改${labels[only]}')),
+            const Expanded(child:Text('編輯客戶資料')),
             IconButton(tooltip:'關閉',onPressed:saving?null:()=>Navigator.pop(ctx),icon:const Icon(Icons.close)),
           ]),
           content:SizedBox(width:420,child:AbsorbPointer(absorbing:saving,child:Form(key:form,
@@ -414,17 +414,6 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
         ));
       }),
     );
-  }
-
-  Widget profileRow(String k){
-    final value=detailCustomer[k];
-    final display=k=='birthday'?formatRocBirthday(value):k=='occupation_class'?
-        (value==null?'未設定':'第 $value 類'):textOf(value);
-    return InkWell(onTap:()=>editProfile(k),borderRadius:BorderRadius.circular(12),
-      child:ConstrainedBox(constraints:const BoxConstraints(minHeight:48),child:Row(children:[
-        Expanded(child:infoRow(labels[k]!,display)),
-        const Icon(Icons.edit_outlined,size:18,color:Color(0xff00786d)),
-      ])));
   }
 
   int detailRevision=0;
@@ -802,7 +791,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
     final c = detailCustomer;
     return Scaffold(
       appBar: AppBar(
-        title: InkWell(onTap:()=>editProfile('name'),child:Text(textOf(c['name']))),
+        title: Text(textOf(c['name'])),
         actions: [
           IconButton(tooltip:'新增待辦或預約',icon:const Icon(Icons.add_task),onPressed:()async{
             if(await editTask(context,customer:customerId)&&context.mounted)snack(context,'已加入工作清單');
@@ -835,21 +824,12 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
             ])),
             customerLightCard(),
             Card(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  children: [
-                    Row(children:[
-                      const Expanded(child:Text('基本資料',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800))),
-                      TextButton(onPressed:()=>editProfile(),child:const Text('全部編輯')),
-                    ]),
-                    for(final k in labels.keys)
-                      if(k!='occupation'||textOf(c[k]).isNotEmpty)profileRow(k),
-                  ],
-                ),
+              child: ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: const Text('基本資料',
+                    style: TextStyle(fontWeight: FontWeight.w900)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: editProfile,
               ),
             ),
             Card(
