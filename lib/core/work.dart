@@ -138,7 +138,9 @@ Future<bool> editTask(
             String.fromCharCode(person['name'].toString().trim().runes.first) +
             '○',
   };
-  final title = TextEditingController(text: row?['detail'] ?? '');
+  // The legacy database column named title stores private content.
+  String content = row?['detail'] ?? '';
+  String calendarTitle = row?['calendar_title'] ?? '';
   String kind = row?['kind'] ?? '待辦';
   var due =
       DateTime.tryParse('${row?['due']}') ??
@@ -286,8 +288,9 @@ Future<bool> editTask(
 
         Future<void> save({bool cancel = false}) async {
           if (saving) return;
-          if (title.text.trim().isEmpty && !cancel) {
-            redraw(() => error = '請填寫待辦內容');
+          final shared = calendarTitle.trim();
+          if (shared.isEmpty && content.trim().isEmpty && !cancel) {
+            redraw(() => error = '請至少填寫待辦標題或待辦內容');
             return;
           }
           if (!cancel && mode == 'range' && !end.isAfter(due)) {
@@ -320,12 +323,18 @@ Future<bool> editTask(
           });
           try {
             final values = <String, dynamic>{
-              'title': title.text.trim(),
+              'title': content.trim(),
+              'calendar_title': shared.isEmpty ? null : shared,
               'work_kind': kind,
               'customer_id': id,
-              'schedule_mode': mode,
-              'due_at': _storedTime(due, dayOnly: mode == 'day'),
-              'ends_at': mode == 'range' ? _storedTime(end) : null,
+              if (row == null ||
+                  due != originalDue ||
+                  mode != originalMode ||
+                  (mode == 'range' && end != originalEnd)) ...{
+                'schedule_mode': mode,
+                'due_at': _storedTime(due, dayOnly: mode == 'day'),
+                'ends_at': mode == 'range' ? _storedTime(end) : null,
+              },
             };
             if (row == null) {
               await repo.client.from('todos').insert({
@@ -380,7 +389,9 @@ Future<bool> editTask(
                         tooltip: '關閉',
                         icon: const Icon(Icons.close),
                         onPressed: () async {
-                          if (title.text.trim() != (row?['detail'] ?? '') ||
+                          if (content.trim() != (row?['detail'] ?? '') ||
+                              calendarTitle.trim() !=
+                                  (row?['calendar_title'] ?? '') ||
                               kind != (row?['kind'] ?? '待辦') ||
                               id != (row?['customer'] ?? customer) ||
                               due != originalDue ||
@@ -434,41 +445,33 @@ Future<bool> editTask(
                     onChanged: (v) => redraw(() => id = v == '' ? null : v),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: title,
-                    maxLength: 120,
-                    decoration: const InputDecoration(
-                      labelText: '待辦內容（只在 App 內顯示）',
+                  TextFormField(
+                    initialValue: calendarTitle,
+                    onChanged: (v) => calendarTitle = v,
+                    maxLength: 80,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: '待辦標題',
+                      floatingLabelBehavior: FloatingLabelBehavior.always,
+                      hintText: [
+                        kind,
+                        if (calendarLabels.containsKey(id)) calendarLabels[id]!,
+                      ].join(' '),
+                      helperText: '會顯示在行事曆，請避免填入個資',
+                      helperMaxLines: 2,
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.calendar_month_outlined,
-                          size: 18,
-                          color: teal,
-                        ),
-                        const SizedBox(width: 6),
-                        const Text(
-                          '行事曆標題  ',
-                          style: TextStyle(color: Color(0xff516777)),
-                        ),
-                        Expanded(
-                          child: Text(
-                            [
-                              kind,
-                              if (calendarLabels.containsKey(id))
-                                calendarLabels[id]!,
-                            ].join(' '),
-                            style: const TextStyle(
-                              color: ink,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    initialValue: content,
+                    onChanged: (v) => content = v,
+                    minLines: 2,
+                    maxLines: 4,
+                    maxLength: 120,
+                    decoration: const InputDecoration(
+                      labelText: '待辦內容',
+                      floatingLabelBehavior: FloatingLabelBehavior.always,
+                      hintText: '只在 App 內顯示',
                     ),
                   ),
                   const Text(
@@ -740,6 +743,7 @@ class _WorkPageState extends State<WorkPage> {
                 d.isBefore(day) &&
                 (end == null || !end.isAfter(day)) &&
                 e['done'] != true;
+            final customTitle = (e['calendar_title'] as String?) ?? '';
             final kind = e['kind'].toString();
             final label = const ['年繳', '半年繳', '季繳', '月繳'].contains(kind)
                 ? '$kind · 繳費預估'
@@ -754,14 +758,21 @@ class _WorkPageState extends State<WorkPage> {
                       : (_) => toggle(e),
                 ),
                 title: Text(
-                  [
-                    label,
-                    e['name'],
-                  ].where((x) => x.toString().isNotEmpty).join('  ·  '),
+                  customTitle.isNotEmpty
+                      ? customTitle
+                      : [
+                          label,
+                          e['name'],
+                        ].where((x) => x.toString().isNotEmpty).join('  ·  '),
                   style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
                 subtitle: Text(
                   [
+                    if (customTitle.isNotEmpty)
+                      [
+                        label,
+                        e['name'],
+                      ].where((x) => x.toString().isNotEmpty).join('  ·  '),
                     if (e['detail'] != '') e['detail'],
                     if (d != null)
                       '${late ? "已逾期  " : ""}${_scheduleLabel(e, d)}${!d.isBefore(day.add(const Duration(days: 1))) && e['today'] == true ? "  提前提醒" : ""}',

@@ -207,7 +207,7 @@ class _WorkSettingsState extends State<WorkSettings> {
                         ),
                         const SizedBox(height: 8),
                         const Text(
-                          '連結持有人可讀取姓氏首字、工作類別、日期及時間。完整內容只在 App 內查看。手機修改或勾選不會回寫，請以 App 為主。',
+                          '連結持有人可讀取你填的待辦標題、姓氏首字、工作類別、日期及時間。待辦內容只在 App 內顯示。手機修改或勾選不會回寫，請以 App 為主。',
                         ),
                         const SizedBox(height: 10),
                         if (secret == null)

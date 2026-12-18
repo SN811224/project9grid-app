@@ -28,7 +28,10 @@ function title(e){
 function calendar(data,now=new Date()){
   const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//9Grid//Work Agenda//ZH-TW','CALSCALE:GREGORIAN','X-WR-CALNAME:客戶工作','X-WR-TIMEZONE:Asia/Taipei','REFRESH-INTERVAL;VALUE=DURATION:PT6H','X-PUBLISHED-TTL:PT6H'];
   for(const e of data.items){
-    const text=escapeText(title(e));
+    // Only the calendar uses this opt-in label. Keep reminders on their existing masked titles.
+    const custom=typeof e.calendar_title==='string'
+      ?e.calendar_title.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g,' ').trim():'';
+    const text=escapeText(custom||title(e));
     lines.push('BEGIN:VEVENT','UID:'+e.key+'@9grid.work','DTSTAMP:'+stamp(now));
     const dayOnly=e.mode==='day';
     if(dayOnly){
