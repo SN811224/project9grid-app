@@ -131,6 +131,13 @@ Future<bool> editTask(
   if (!context.mounted) return false;
   String? id = row?['customer'] ?? customer;
   if (!people.any((e) => e['id'] == id)) id = null;
+  final calendarLabels = <String, String>{
+    for (final person in people)
+      if ((person['name'] ?? '').toString().trim().isNotEmpty)
+        person['id'].toString():
+            String.fromCharCode(person['name'].toString().trim().runes.first) +
+            '○',
+  };
   final title = TextEditingController(text: row?['detail'] ?? '');
   String kind = row?['kind'] ?? '待辦';
   var due =
@@ -408,7 +415,7 @@ Future<bool> editTask(
                       for (final v in kinds)
                         DropdownMenuItem(value: v, child: Text(v)),
                     ],
-                    onChanged: (v) => kind = v ?? kind,
+                    onChanged: (v) => redraw(() => kind = v ?? kind),
                     decoration: const InputDecoration(labelText: '工作類別'),
                   ),
                   const SizedBox(height: 12),
@@ -424,7 +431,7 @@ Future<bool> editTask(
                           child: Text(p['name'] ?? '未命名'),
                         ),
                     ],
-                    onChanged: (v) => id = v == '' ? null : v,
+                    onChanged: (v) => redraw(() => id = v == '' ? null : v),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -432,6 +439,36 @@ Future<bool> editTask(
                     maxLength: 120,
                     decoration: const InputDecoration(
                       labelText: '待辦內容（只在 App 內顯示）',
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.calendar_month_outlined,
+                          size: 18,
+                          color: teal,
+                        ),
+                        const SizedBox(width: 6),
+                        const Text(
+                          '行事曆標題  ',
+                          style: TextStyle(color: Color(0xff516777)),
+                        ),
+                        Expanded(
+                          child: Text(
+                            [
+                              kind,
+                              if (calendarLabels.containsKey(id))
+                                calendarLabels[id]!,
+                            ].join(' '),
+                            style: const TextStyle(
+                              color: ink,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const Text(

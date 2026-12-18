@@ -22,7 +22,8 @@ function escapeText(s){
 const stamp=(date)=>date.toISOString().slice(0,19).replace(/[-:]/g,'')+'Z';
 function title(e){
   const kind=['年繳','月繳','半年繳','季繳'].includes(e.kind)?'繳費預估':(e.kind==='滿期'?'保單滿期':e.kind);
-  return [kind,e.label,'· '+e.key.slice(0,5)].filter(Boolean).join(' ').replace(/[\u0000-\u001f\u007f]/g,'');
+  // Identifiers stay in UID / id. Never expose private task text in a title.
+  return [kind,e.label].filter(Boolean).join(' ').replace(/[\u0000-\u001f\u007f]/g,'');
 }
 function calendar(data,now=new Date()){
   const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//9Grid//Work Agenda//ZH-TW','CALSCALE:GREGORIAN','X-WR-CALNAME:客戶工作','X-WR-TIMEZONE:Asia/Taipei','REFRESH-INTERVAL;VALUE=DURATION:PT6H','X-PUBLISHED-TTL:PT6H'];
@@ -61,6 +62,8 @@ function calendar(data,now=new Date()){
   return lines.map(fold).join('\r\n')+'\r\n';
 }
 function reminders(data){
+  // The existing Shortcuts workflow matches by title, including the date and time.
+  const counts=new Map();
   return data.items.filter(e=>e.today).map(e=>{
     const date=e.due.slice(0,10),time=e.due.slice(11,16);
     let label=time;
@@ -74,8 +77,11 @@ function reminders(data){
       label=e.mode?prefix+' '+label:prefix;
     }
     const alertTime=e.mode==='day'?String(e.day_hour??9).padStart(2,'0')+':00':time;
+    const name=data.date+'｜'+title(e)+'｜'+label;
+    const count=(counts.get(name)??0)+1;
+    counts.set(name,count);
     return {
-      title:data.date+'｜'+title(e)+'｜'+label,
+      title:count===1?name:name+'（第'+count+'筆）',
       due:e.due+'+08:00',id:e.key,mode:e.mode??null,
       end:e.end?e.end+'+08:00':null,
       alert:data.date+'T'+alertTime+':00+08:00'
