@@ -1,0 +1,72 @@
+name: Mobile preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [mobile/ios-ipad-v1]
+permissions:
+  contents: read
+concurrency:
+  group: mobile-preview-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apple:
+    name: iPhone and iPad
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Verify and package unsigned device build
+        run: |
+          plutil -lint build/ios/iphoneos/Runner.app/Info.plist
+          ditto -c -k --keepParent build/ios/iphoneos/Runner.app iOS-device-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iOS-device-unsigned
+          path: iOS-device-unsigned.zip
+          if-no-files-found: error
+          retention-days: 14
+      - run: flutter build ios --simulator --debug
+      - name: Package Simulator build
+        run: ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app iOS-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iOS-simulator
+          path: iOS-simulator.zip
+          if-no-files-found: error
+          retention-days: 14
+  checks:
+    name: Flutter and Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - run: flutter pub get
+      - run: dart run tool/contact_index_check.dart
+      - run: if [ -d test ]; then flutter test; fi
+      - run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android-preview
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
