@@ -126,18 +126,7 @@ class QuoteInput {
             '主約年繳基準保費（豁免試算用）',
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
           ),
-        field(
-          discount,
-          '保費折讓 %（留空不折讓）',
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('主約也適用折讓'),
-          subtitle: const Text('投資型主約通常留空，請以建議書為準'),
-          value: discountMain,
-          onChanged: (v) => redraw(() => discountMain = v == true),
-        ),
+
       ],
     );
   }
@@ -177,7 +166,7 @@ class QuoteInput {
             ),
           if (waivers.contains(c))
             Text(
-              '${const {"WPD1", "WPTD"}.contains(c) ? "依要保人" : "依被保險人"}計費，依折讓前主約與適用附約加總。',
+              '${const {"WPD1", "WPTD"}.contains(c) ? "依要保人" : "依被保險人"}計費，依主約與適用附約加總。',
             ),
           if (inferred.contains(c))
             const Text(
@@ -187,13 +176,7 @@ class QuoteInput {
           if (['DDAR3', 'DDNR2'].contains(c)) const Text('續期暫依同一張逐歲表估算。'),
           const SizedBox(height: 10),
         ],
-        if (!waivers.contains(c))
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('不計入豁免基礎'),
-            value: r['exclude'] == true,
-            onChanged: (v) => redraw(() => r['exclude'] = v == true),
-          ),
+
       ],
     );
   }
@@ -203,11 +186,9 @@ class QuoteInput {
     String currency,
     String frequency,
     double amount,
-    String effective,
+    String effective, {String mainTerm = ''}
   ) async {
-    if (discount.text.trim().isNotEmpty &&
-        (moneyInput(discount.text) == null || numOf(discount.text) > 100))
-      throw const FormatException('折讓請輸入 0 至 100');
+
     final out = List<Map<String, dynamic>?>.filled(forms.length, null);
     final req = <String>{};
     final lines = <Map<String, dynamic>>[];
@@ -227,7 +208,8 @@ class QuoteInput {
       lines.add({
         'code': code,
         'use': use,
-        'term': val(r, 'paymentTerm'),
+        'term': val(r, 'paymentTerm').isEmpty && termRated.contains(code)
+            ? mainTerm : val(r, 'paymentTerm'),
         'end': end,
         'freq': r['frequency'],
         'job': r['job'],

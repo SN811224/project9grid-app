@@ -229,7 +229,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
       redraw((){busy=true;error=null;});
       late List<Map<String,dynamic>?> specs;
       try {
-        specs=await quote.generate(riderForms,currencyCode,frequency,amount,effective.text);
+        specs=await quote.generate(riderForms,currencyCode,frequency,amount,effective.text, mainTerm:frequency=='躉繳'?'':years.text.trim());
       } on FormatException catch(e) {
         if(context.mounted)warn(e.message);
         return;
@@ -285,15 +285,15 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
           final n=multiplier(frequencyOf(line));
           if(n==0){lump+=amountOf(line);}else{regular+=amountOf(line)*n;}
         }
-        final net=netText(values,riders);
+
         await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
           title:const Text('本期保費試算'),scrollable:true,
           content:Text([
-            '折讓前 · $currencyCode\n年繳換算 ${moneyText(regular)} · 躉繳 ${moneyText(lump)}',
-            if(net.isNotEmpty)net,
+            '$currencyCode\n年繳換算 ${moneyText(regular)} · 躉繳 ${moneyText(lump)}',
+
             '主約 · $frequency ${moneyText(amount)}',
             for(final r in riders)riderLine(r,currencyCode),
-            '本次尚未儲存。分期與折讓為逐筆估算，送禮統計採折讓前金額。實際保費以安聯通知為準。',
+            '本次尚未儲存。分期保費為逐筆估算。實際保費以安聯通知為準。',
           ].join('\n\n')),
           actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('返回編輯'))],
         ));
@@ -473,26 +473,11 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     title: const Text('主約滿期後，仍有附約需要繳費'),
                     contentPadding: EdgeInsets.zero,
                   ),
-                  field(notes, '保單備註', maxLines: 3),
+
                   const Divider(height: 30),
-                  Row(children: [
-                    const Expanded(
-                        child: Text('附約',
-                            style: TextStyle(
-                                fontSize: 20, fontWeight: FontWeight.w900))),
-                    FilledButton.icon(
-                        onPressed: () => setSheet(() {riderForms.add({
-                              'name': TextEditingController(),
-                              'coverage': TextEditingController(),
-                              'frequency': '年繳',
-                              'premium': TextEditingController(),
-                              'paymentTerm': TextEditingController(),
-                              'maturity': TextEditingController(),
-                              'notes': TextEditingController(),
-                            });initPricing(riderForms.last,null,effective.text);}),
-                        icon: const Icon(Icons.add),
-                        label: const Text('新增附約')),
-                  ]),
+                  const Align(alignment: Alignment.centerLeft, child: Text('附約',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900))),
+
                   const SizedBox(height: 8),
                   if (riderForms.isEmpty)
                     const Align(
@@ -504,7 +489,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     final useBook=r['book']==true;
                     final isWaiver=useBook&&waivers.contains(c);
                     return Card(
-                      key:ObjectKey(r),
+                      key: (r['cardKey'] as Key?) ?? ObjectKey(r),
                       margin: const EdgeInsets.only(bottom: 12),
                       child: Padding(
                           padding: const EdgeInsets.all(14),
@@ -545,15 +530,36 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             const SizedBox(height: 12),
                             quote.mode(r,setSheet),
                             if(!useBook)PricingFields(row:r,currency:currencyCode,redraw:setSheet),
-                            field(r['paymentTerm'] as TextEditingController,
-                                useBook&&termRated.contains(c)?'年期（例如 20）':'附約繳費年期 / 說明'),
-                            field(r['maturity'] as TextEditingController,
-                                '附約滿期日（YYYY-MM-DD）'),
-                            field(r['notes'] as TextEditingController, '附約備註',
-                                maxLines: 2),
+                            if(useBook && termRated.contains(c) && val(r,'paymentTerm').isEmpty)
+                              const Text('試算沿用主約繳費年期。若年期不同，請關閉費率庫，改填實際保費。'),
+
                           ])),
                     );
                   }),
+                    FilledButton.icon(
+                        onPressed: () {
+                        FocusScope.of(context).unfocus();
+                        final key = GlobalKey();
+                        setSheet(() {riderForms.add({
+                          'cardKey': key,
+                              'name': TextEditingController(),
+                              'coverage': TextEditingController(),
+                              'frequency': '年繳',
+                              'premium': TextEditingController(),
+                              'paymentTerm': TextEditingController(),
+                              'maturity': TextEditingController(),
+                              'notes': TextEditingController(),
+                            });initPricing(riderForms.last,null,effective.text);});
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          final target = key.currentContext;
+                          if (target != null && target.mounted) {
+                            Scrollable.ensureVisible(target, alignment: 0,
+                              duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+                          }
+                        });
+                      },
+                        icon: const Icon(Icons.add),
+                        label: const Text('新增附約')),
                   const SizedBox(height: 8),
                   if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
                   OutlinedButton.icon(onPressed:busy?null:()=>save(context,setSheet,preview:true),icon:const Icon(Icons.calculate_outlined),label:const Text('試算本期保費')),
@@ -615,7 +621,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                       '附約 $riderCount 個${row['riders_continue_after_maturity'] == true ? '・主約滿期後仍需繳費' : ''}',
                                       if(row['quote_profile']?['same']==false)"被保險人 ${row['insured_name']??''} · 要保人 ${row['quote_profile']['ownerName']??''}",
                                       for(final r in attached(row))riderLine(r,code),
-                                      if(numOf(row['quote_profile']?['discount'])>0)netText(row,attached(row)),
+
                                       if(riderCount>0)'有效主附約合計（NTD）\n年繳 ${moneyText(subtotal.$1)}  ·  躉繳 ${moneyText(subtotal.$2)}',
                                     ].where((e) => e.isNotEmpty).join('\n')),
                                     trailing: PopupMenuButton<String>(
