@@ -7,7 +7,11 @@ import 'gift_repository.dart';
 
 class CustomerGiftPage extends StatefulWidget {
   final String initialTier;
-  const CustomerGiftPage({super.key,this.initialTier='送禮進度'});
+  final List<FamilyGiftSummary>? initialFamilies;
+  final Map<String,GiftDeliveryRecord>? initialRecords;
+  final void Function(List<FamilyGiftSummary>,Map<String,GiftDeliveryRecord>)? onLoaded;
+  final void Function(String,GiftDeliveryRecord)? onDelivered;
+  const CustomerGiftPage({super.key,this.initialTier='送禮進度',this.initialFamilies,this.initialRecords,this.onLoaded,this.onDelivered});
 
   @override
   State<CustomerGiftPage> createState() => _CustomerGiftPageState();
@@ -36,42 +40,24 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
   @override
   void initState() {
     super.initState();
-    load();
+    if(widget.initialFamilies!=null&&widget.initialRecords!=null){
+      families=widget.initialFamilies!;
+      records=Map.of(widget.initialRecords!);
+      loading=false;
+    }else{load();}
   }
-
-  int tierRank(String tier) {
-    switch (tier) {
-      case '黑鑽級':
-        return 4;
-      case '白金級':
-        return 3;
-      case '金級':
-        return 2;
-      case '銀級':
-      default:
-        return 1;
-    }
-  }
-
+  final pending=<String>{};
+  bool resetting=false;
+  int version=0;
   Future<void> load() async {
+    if(pending.isNotEmpty || resetting)return;
+    final request=++version;
+    final sync=widget.onLoaded;
     try {
       final (familyResult,deliveryResult)=await (repo.familySummaries(),repo.giftDeliveryMap('customer')).wait;
-
-      familyResult.sort((a, b) {
-        final tierCompare =
-            tierRank(b.tierName).compareTo(tierRank(a.tierName));
-
-        if (tierCompare != 0) return tierCompare;
-
-        final annualCompare = b.annualPremium.compareTo(a.annualPremium);
-
-        if (annualCompare != 0) return annualCompare;
-
-        return b.lumpSumTotal.compareTo(a.lumpSumTotal);
-      });
-
-      if (!mounted) return;
-
+      if(request!=version)return;
+      sync?.call(familyResult,deliveryResult);
+      if(!mounted)return;
       setState(() {
         families = familyResult;
         records = deliveryResult;
@@ -79,7 +65,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
         error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request!=version) return;
 
       setState(() {
         loading = false;
@@ -92,7 +78,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     return families.where((family)=>
       (selectedFilter=='送禮進度' || family.tierName==selectedFilter) &&
       (!pendingOnly || !delivered(family.familyId)) &&
-      [family.familyName,...family.memberNames,family.primaryRecipient].join(' ').toLowerCase().contains(query)).toList();
+      (query.isEmpty || [family.familyName,...family.memberNames,family.primaryRecipient].join(' ').toLowerCase().contains(query))).toList();
   }
 
   bool delivered(String familyId) {
@@ -108,7 +94,10 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     bool value,
   ) async {
     final id = family.familyId;
+    if(resetting||!pending.add(id))return;
+    version++;
     final previous = records[id];
+    final update=widget.onDelivered;
 
     setState(() {
       records[id] = GiftDeliveryRecord(
@@ -125,6 +114,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
         personId: id,
         delivered: value,
       );
+      update?.call(id,records[id]!);
     } catch (e) {
       if (!mounted) return;
 
@@ -141,6 +131,9 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
           content: Text('儲存失敗：$e'),
         ),
       );
+    } finally {
+      pending.remove(id);
+      if(mounted)setState((){});
     }
   }
 
@@ -169,10 +162,14 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
       },
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || pending.isNotEmpty || resetting || !mounted) return;
+    final sync=widget.onLoaded;
+    version++;
+    setState(()=>resetting=true);
 
     try {
       await repo.resetGiftDeliveries('customer');
+      sync?.call(families,{});
 
       if (!mounted) return;
 
@@ -193,6 +190,8 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
           content: Text('重設失敗：$e'),
         ),
       );
+    } finally {
+      if(mounted)setState(()=>resetting=false);
     }
   }
 
@@ -227,7 +226,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
         activeColor:palette.accent,
         checkColor:palette.onAccent,
         value: isDelivered,
-        onChanged: (value) {
+        onChanged: resetting||pending.contains(family.familyId)?null:(value) {
           if (value == null) return;
           toggleDelivered(family, value);
         },
@@ -265,11 +264,9 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     FamilyGiftSummary? family,
   }) async {
     try {
-      final customers = await repo.customers();
-
-      final assigned = await repo.assignedCustomerIds(
-        excludingFamilyId: family?.familyId,
-      );
+      final (customers,assigned)=await (
+        repo.customers(),repo.assignedCustomerIds(excludingFamilyId:family?.familyId),
+      ).wait;
 
       if (!mounted) return;
 
@@ -490,7 +487,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
       familyNameController.dispose();
       searchController.dispose();
 
-      if (saved == true) {
+      if (saved == true && mounted) {
         await load();
       }
     } catch (e) {
@@ -579,11 +576,11 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
             IconButton(
               tooltip: '新增家庭',
               icon: const Icon(Icons.add),
-              onPressed: () => openFamilyEditor(),
+              onPressed: pending.isNotEmpty||resetting||loading?null:() => openFamilyEditor(),
             ),
           if (selectedFilter == '送禮進度')
             TextButton.icon(
-              onPressed: resetProgress,
+              onPressed: resetting||pending.isNotEmpty?null:resetProgress,
               icon: const Icon(Icons.restart_alt_rounded),
               label: const Text(
                 '重設',
@@ -594,8 +591,9 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
       ),
       body: RefreshIndicator(
         onRefresh: load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+        child: CustomScrollView(physics:const AlwaysScrollableScrollPhysics(),
+          slivers:[SliverPadding(padding:const EdgeInsets.fromLTRB(20,16,20,0),
+            sliver:SliverList.list(
           children: [
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -658,11 +656,14 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                     ),
                   ),
                 )
-              else if (selectedFilter == '送禮進度')
-                ...visibleFamilies.map(deliveryCard)
-              else
-                ...visibleFamilies.map(familyCard),
             ],
+          ])),
+          if (!loading && error==null)
+            SliverPadding(padding:const EdgeInsets.fromLTRB(20,0,20,40),
+              sliver:SliverList.builder(itemCount:visibleFamilies.length,itemBuilder:(_,i){
+                final f=visibleFamilies[i];
+                return KeyedSubtree(key:ValueKey(f.familyId),child:selectedFilter=='送禮進度'?deliveryCard(f):familyCard(f));
+              })),
           ],
         ),
       ),

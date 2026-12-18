@@ -19,8 +19,27 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
 
   final NumberFormat currency = NumberFormat.decimalPattern('zh_TW');
 
-  String selectedFilter = '黑鑽級';
-  int sent=0;
+  Map<String,GiftDeliveryRecord> deliveries={};
+  int get sent=>families.where((f)=>deliveries[f.familyId]?.delivered==true).length;
+  int generation=0;
+  DateTime? fetched;
+  void accept(List<FamilyGiftSummary> items,Map<String,GiftDeliveryRecord> status){
+    if(!mounted)return;
+    generation++;
+    setState((){
+      families=items; deliveries=Map.of(status);
+      loading=false;error=null;fetched=DateTime.now();
+    });
+  }
+  void openCustomers(String filter){
+    final fresh=fetched!=null && !loading && error==null && DateTime.now().difference(fetched!).inSeconds<30;
+    Navigator.push(context,MaterialPageRoute(builder:(_)=>CustomerGiftPage(
+      initialTier:filter,initialFamilies:fresh?families:null,initialRecords:fresh?deliveries:null,
+      onLoaded:accept,onDelivered:(id,item){
+        if(mounted)setState(()=>deliveries[id]=item);
+      },
+    )));
+  }
 
   bool loading = true;
 
@@ -35,6 +54,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
   }
 
   Future<void> load() async {
+    final request=++generation;
     if (mounted) {
       setState(() {
         loading = true;
@@ -45,16 +65,9 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
     try {
       final (result,records) = await (repo.familySummaries(),repo.giftDeliveryMap('customer')).wait;
 
-      if (!mounted) return;
-
-      setState(() {
-        families = result;
-        sent=result.where((f)=>records[f.familyId]?.delivered==true).length;
-        loading = false;
-      });
+      if(request==generation)accept(result,records);
     } catch (e) {
-      if (!mounted) return;
-
+      if (!mounted || request!=generation) return;
       setState(() {
         error = e.toString();
         loading = false;
@@ -62,23 +75,13 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
     }
   }
 
-  List<FamilyGiftSummary> get filteredFamilies {
-    if (selectedFilter == '躉繳客戶') {
-      return families.where((e) => e.lumpSumTotal > 0).toList();
-    }
-
-    return families.where((e) => e.tierName == selectedFilter).toList();
-  }
-
   Future<void> openFamilyEditor({
     FamilyGiftSummary? family,
   }) async {
     try {
-      final customers = await repo.customers();
-
-      final assigned = await repo.assignedCustomerIds(
-        excludingFamilyId: family?.familyId,
-      );
+      final (customers,assigned)=await (
+        repo.customers(),repo.assignedCustomerIds(excludingFamilyId:family?.familyId),
+      ).wait;
 
       if (!mounted) return;
 
@@ -315,87 +318,6 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
     }
   }
 
-  Widget familyCard(
-    FamilyGiftSummary family,
-  ) {
-    final palette=GiftPalette.of(family.tierName);
-    return Card(
-      color:palette.tint,
-      shape:palette.border,
-      margin: const EdgeInsets.only(bottom: 14),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    family.familyName,
-                    style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ),
-                GiftBadge(family.tierName),
-                const SizedBox(width: 2),
-                IconButton(
-                  tooltip: '修改家庭',
-                  onPressed: () {
-                    openFamilyEditor(family: family);
-                  },
-                  icon: const Icon(
-                    Icons.edit_outlined,
-                    size: 22,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Text(
-              '有效年繳：\$${currency.format(family.annualPremium)}',
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '躉繳累計：\$${currency.format(family.lumpSumTotal)}',
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '家庭成員：${family.memberCount} 人',
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              family.memberNames.join('、'),
-              style: TextStyle(
-                color: Colors.grey.shade700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '主要收禮人：${family.primaryRecipient}',
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '本次送禮：${family.giftQuantity} 份',
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget giftEntryCard({
     required IconData icon,
     required String title,
@@ -507,10 +429,6 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
                                 onTap: () async {
                                   Navigator.pop(sheetContext);
                                   await openFamilyEditor(family: family);
-
-                                  if (mounted) {
-                                    await load();
-                                  }
                                 },
                               ),
                             );
@@ -548,10 +466,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
           color:palette.ink)),
         Icon(Icons.chevron_right_rounded,color:palette.ink,size:20),
       ]),
-      onTap:() async {
-        await Navigator.push(context,MaterialPageRoute(builder:(_)=>CustomerGiftPage(initialTier:name)));
-        if(mounted)await load();
-      },
+      onTap:()=>openCustomers(name),
     );
     return Card(
       clipBehavior:Clip.antiAlias,
@@ -602,10 +517,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
           if(families.any((f)=>f.pendingRate))const Text('部分家庭有待確認附約費率，分級暫沿用該附約上次儲存值。'),
           if(error!=null)TextButton(onPressed:load,child:const Text('進度讀取失敗，點此重試')),
           const SizedBox(height:12),
-          giftEntryCard(icon:Icons.people_alt_rounded,title:'客戶送禮',subtitle:'分級、查詢家庭與勾選送禮進度',onTap:()async{
-            await Navigator.push(context,MaterialPageRoute(builder:(_)=>const CustomerGiftPage()));
-            if(mounted)await load();
-          }),
+          giftEntryCard(icon:Icons.people_alt_rounded,title:'客戶送禮',subtitle:'分級、查詢家庭與勾選送禮進度',onTap:()=>openCustomers('送禮進度')),
           giftEntryCard(icon:Icons.handshake_rounded,title:'經營送禮',subtitle:'查看經營名單及待送人員',onTap:(){
             Navigator.push(context,MaterialPageRoute(builder:(_)=>const GiftDeliveryProgressPage(personType:'prospect',title:'經營送禮進度')));
           }),

@@ -18,10 +18,10 @@ class Repo {
     return value;
   }
 
-  Future<List<Map<String, dynamic>>> list(String table) async {
+  Future<List<Map<String, dynamic>>> list(String table,{String columns='*'}) async {
     final rows = await client
         .from(table)
-        .select()
+        .select(columns)
         .eq('user_id', uid)
         .order('created_at', ascending: false);
     return (rows as List).cast<Map<String, dynamic>>();

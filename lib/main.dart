@@ -798,7 +798,8 @@ class _DashboardPageState extends State<DashboardPage>
     final request = ++revision;
     try {
     final data = await Future.wait<List<Map<String, dynamic>>>([
-      repo.list('customers'), repo.list('contacts'),
+      repo.list('customers',columns:'id,name,birthday,source_contact_id,source_prospect_id'),
+      repo.list('contacts',columns:'id,name,category,customer_id,birthday,converted_customer_id'),
       repo.client.from('prospects').select('id,name,birthday,status,source_contact_id,source_category,referred_by_prospect_id,converted_customer_id').eq('user_id', repo.uid),
       repo.client.from('recruitments').select('id').eq('user_id', repo.uid),
     ]);
@@ -832,7 +833,8 @@ class _DashboardPageState extends State<DashboardPage>
         : filledSlots / (customers.length * gridCategories.length);
 
     // 壽星區間：本月全部 + 下個月 1～5 日；同時納入成交客戶與九宮格人脈。
-    final birthdayPool = <Map<String,dynamic>>[];
+    final upcoming = <Map<String,dynamic>>[];
+    final nextMonth = now.month == 12 ? 1 : now.month + 1;
     final known = <String>{};
     final customerIds = <String>{};
     final contactIds = <String>{};
@@ -853,26 +855,13 @@ class _DashboardPageState extends State<DashboardPage>
           continue;
         }
         if (!known.add('${name.isEmpty ? id : name}|${date.year}|${date.month}|${date.day}')) continue;
-        birthdayPool.add({...row, '_birthday_source': primary ? '成交客戶' : '九宮格'});
+        if(date.month==now.month || (date.month==nextMonth && date.day<=5)){
+          upcoming.add({...row,'_birthday_source':primary?'成交客戶':'九宮格',
+            '_birthday':date,'_order':date.month==now.month?date.day:100+date.day});
+        }
       }
     }
-    final nextMonth = now.month == 12 ? 1 : now.month + 1;
-    final upcoming = birthdayPool.where((row) {
-      final raw = row['birthday']?.toString();
-      final birthday = raw == null ? null : DateTime.tryParse(raw);
-      if (birthday == null) return false;
-      return birthday.month == now.month ||
-          (birthday.month == nextMonth && birthday.day <= 5);
-    }).toList()
-      ..sort((a, b) {
-        final ad = DateTime.tryParse(a['birthday']?.toString() ?? '');
-        final bd = DateTime.tryParse(b['birthday']?.toString() ?? '');
-        if (ad == null || bd == null) return 0;
-        final ak = ad.month == now.month ? ad.day : 100 + ad.day;
-        final bk = bd.month == now.month ? bd.day : 100 + bd.day;
-        return ak.compareTo(bk);
-      });
-
+    upcoming.sort((a,b)=>(a['_order'] as int).compareTo(b['_order'] as int));
     if (!mounted) return;
     setState(() {
       counts = newCounts;
@@ -970,7 +959,7 @@ class _BirthdayTile extends StatelessWidget {
   final DateTime now;
   @override
   Widget build(BuildContext context) {
-    final date = DateTime.parse(textOf(row['birthday']));
+    final date = row['_birthday'] as DateTime;
     final today = date.month == now.month && date.day == now.day;
     return Card(margin: const EdgeInsets.only(bottom: 8),
       child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14,vertical: 12),
@@ -1051,7 +1040,11 @@ class _GridPageState extends State<GridPage>
     stamp();
     final request = ++revision;
     try {
-      final data = await Future.wait([repo.list('customers'), repo.list('contacts'), repo.list('prospects')]);
+      final data = await Future.wait([
+        repo.list('customers',columns:'id,name,phone,source_prospect_id'),
+        repo.list('contacts',columns:'id,customer_id,category'),
+        repo.list('prospects',columns:'id,name,phone,status,source_contact_id,source_category,referred_by_prospect_id,converted_customer_id'),
+      ]);
       if (!mounted || request != revision) return;
       setState(() {
         closed = data[0];
@@ -1067,15 +1060,6 @@ class _GridPageState extends State<GridPage>
       setState(() => loadingGrid = false);
       snack(context, '九宮格更新失敗，請重新整理');
     }
-  }
-
-  int countFor(String category) {
-    if (selectedCustomerId == null) return 0;
-    return contacts
-        .where((e) =>
-            owns(e) &&
-            e['category']?.toString() == category)
-        .length;
   }
 
   Future<void> chooseCustomer() async {
@@ -1161,8 +1145,19 @@ class _GridPageState extends State<GridPage>
     super.build(context);
     final customer = selectedCustomer;
     final enabled = customer != null;
-    final total = enabled ? contacts.where(owns).length : 0;
-    final filled = enabled ? categories.where((c) => countFor(c) > 0).length : 0;
+    final counts=<String,int>{};
+    final inherited=<String,List<String>>{};
+    int total=0;
+    if(enabled){
+      for(final entry in contacts){
+        if(!owns(entry))continue;
+        total++;
+        final key=textOf(entry['category']);
+        counts[key]=(counts[key]??0)+1;
+        if(entry['_prospect']==true)(inherited[key]??=[]).add(textOf(entry['id']));
+      }
+    }
+    final filled=categories.where(counts.containsKey).length;
     Widget menu(bool mode,String title,int count) {
       final chosen = prospectMode == mode;
       return Expanded(child: Material(
@@ -1263,7 +1258,7 @@ class _GridPageState extends State<GridPage>
 
                 final categoryIndex = index < 4 ? index : index - 1;
                 final category = categories[categoryIndex];
-                final count = countFor(category);
+                final count = counts[category]??0;
 
                 return Card(
                   shape: RoundedRectangleBorder(
@@ -1282,13 +1277,12 @@ class _GridPageState extends State<GridPage>
                                   category: category,
                                   customerId: selectedCustomerId!,
                                   prospectMode: prospectMode,
-                                  inheritedIds: contacts.where((e) => owns(e) && e['_prospect'] == true && e['category'] == category)
-                                      .map((e) => textOf(e['id'])).toList(),
+                                  inheritedIds: inherited[category]??const <String>[],
                                   customerName: textOf(customer['name']),
                                 ),
                               ),
                             );
-                            await load();
+                            if(mounted && shouldReload())await load();
                           },
                     child: Opacity(
                       opacity: enabled ? 1 : .45,
@@ -1794,6 +1788,7 @@ class _ProspectsPageState extends State<ProspectsPage>
   int get tabIndex => 3;
   final repo = Repo();
   final search = TextEditingController();
+  final contactsIndex=ContactIndex(1);
   List<Map<String, dynamic>> rows = [];
   @override
   bool get wantKeepAlive => true;
@@ -1832,8 +1827,6 @@ class _ProspectsPageState extends State<ProspectsPage>
     }
   }
 
-  DateTime? lastProgressFor(Map<String, dynamic> row) =>
-      latest[row['id'].toString()] ?? parseAnyDate(row['created_at']);
 
   Future<void> edit([Map<String, dynamic>? row]) async {
     final name = TextEditingController(text: textOf(row?['name']));
@@ -1913,6 +1906,7 @@ class _ProspectsPageState extends State<ProspectsPage>
                 const SizedBox(height: 18),
           field(name, '姓名 *'),
           field(phone, '手機'),
+          PhoneNotice(phone,contactsIndex,row?['id']),
           field(lineId, 'LINE ID'),
           field(birthday, '生日（民國YYY-MM-DD）'),
           field(occupation, '職業'),
@@ -2078,34 +2072,7 @@ class _ProspectsPageState extends State<ProspectsPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final k = search.text.trim().toLowerCase();
-    final active = rows.where((e) => e['status'] != '已轉客戶').where((e) {
-      final h = [
-        e['name'],
-        e['phone'],
-        e['occupation'],
-        e['company'],
-        e['notes'],
-        e['referred_by_name']
-      ].whereType<Object>().join(' ').toLowerCase();
-      return k.isEmpty || h.contains(k);
-    }).toList()
-      ..sort((a, b) {
-        final pa = int.tryParse(textOf(a['priority'])) ?? 0;
-        final pb = int.tryParse(textOf(b['priority'])) ?? 0;
-
-        final byPriority = pb.compareTo(pa);
-        if (byPriority != 0) return byPriority;
-
-        final la = followUpLightFor(lastProgressFor(a));
-        final lb = followUpLightFor(lastProgressFor(b));
-        final byLight = followUpPriority(la).compareTo(followUpPriority(lb));
-        if (byLight != 0) return byLight;
-
-        final da = lastProgressFor(a) ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final db = lastProgressFor(b) ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return da.compareTo(db);
-      });
+    final active=contactsIndex.search(rows,latest,Preferences.values,search.text);
     return Scaffold(
       appBar: AppBar(title: const Text('經營')),
       floatingActionButton: FloatingActionButton.extended(
@@ -2113,11 +2080,10 @@ class _ProspectsPageState extends State<ProspectsPage>
           icon: const Icon(Icons.person_add_alt_1),
           label: const Text('新增經營')),
       body: Column(children: [
-        ContactSearch(controller:search,onChange:()=>setState((){}),
-          count:active.length,title:'經營',lights:List.generate(3,(i)=>active.where((r)=>followUpLightFor(lastProgressFor(r)).index==i).length)),
+        ContactSearch(controller:search,index:contactsIndex,onChange:()=>setState((){})),
         Expanded(
             child: active.isEmpty
-                ? const Center(child: Text('目前沒有經營名單'))
+                ? Center(child: Text(search.text.isNotEmpty||contactsIndex.selected!=null?'沒有符合條件的名單':'目前沒有經營名單'))
                 : RefreshIndicator(
                     onRefresh: load,
                     child: ListView.separated(
@@ -2140,11 +2106,11 @@ class _ProspectsPageState extends State<ProspectsPage>
                                   MaterialPageRoute(
                                       builder: (_) =>
                                           ProspectDetailPage(prospect: row)));
-                              await load();
+                              if(mounted && shouldReload())await load();
                             },
                             title: Row(children: [
                               followUpDot(
-                                followUpLightFor(lastProgressFor(row)),
+                                FollowUpLight.values[contactsIndex.light(row)],
                                 size: 10,
                               ),
                               const SizedBox(width: 7),
@@ -2260,10 +2226,9 @@ class _ProspectsPageState extends State<ProspectsPage>
                             ]),
                             subtitle: Builder(
                               builder: (context) {
-                                int.tryParse(textOf(row['priority'])) ?? 0;
 
                                 return Text([
-                                  textOf(row['phone']),
+                                  [textOf(row['phone']),contactsIndex.note(row)].where((v)=>v.isNotEmpty).join('  ·  '),
                                   '來源：$referredByName',
                                 ].where((e) => e.isNotEmpty).join('\n'));
                               },
@@ -2630,6 +2595,7 @@ class _RecruitmentPageState extends State<RecruitmentPage>
   int get tabIndex=>4;
   final repo = Repo();
   final search = TextEditingController();
+  final contactsIndex=ContactIndex(2);
   List<Map<String, dynamic>> rows = [];
   @override
   bool get wantKeepAlive => true;
@@ -2669,8 +2635,6 @@ class _RecruitmentPageState extends State<RecruitmentPage>
     }
   }
 
-  DateTime? lastProgressFor(Map<String, dynamic> row) =>
-      latest[row['id'].toString()] ?? parseAnyDate(row['created_at']);
 
   Future<void> edit([Map<String, dynamic>? row]) async {
     final name = TextEditingController(text: textOf(row?['name']));
@@ -2725,6 +2689,7 @@ class _RecruitmentPageState extends State<RecruitmentPage>
           const SizedBox(height: 18),
           field(name, '姓名 *'),
           field(phone, '手機'),
+          PhoneNotice(phone,contactsIndex,row?['id']),
           field(lineId, 'LINE ID'),
           field(birthday, '生日（民國YYY-MM-DD）'),
           field(occupation, '職業'),
@@ -2811,27 +2776,7 @@ class _RecruitmentPageState extends State<RecruitmentPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final k = search.text.trim().toLowerCase();
-    final filtered = rows
-        .where((r) =>
-            k.isEmpty ||
-            [
-              r['name'],
-              r['phone'],
-              r['occupation'],
-              r['company'],
-              r['referred_by_name']
-            ].whereType<Object>().join(' ').toLowerCase().contains(k))
-        .toList()
-      ..sort((a, b) {
-        final la = followUpLightFor(lastProgressFor(a),group:2);
-        final lb = followUpLightFor(lastProgressFor(b),group:2);
-        final byLight = followUpPriority(la).compareTo(followUpPriority(lb));
-        if (byLight != 0) return byLight;
-        final da = lastProgressFor(a) ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final db = lastProgressFor(b) ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return da.compareTo(db);
-      });
+    final filtered=contactsIndex.search(rows,latest,Preferences.values,search.text);
     return Scaffold(
       appBar: AppBar(title: const Text('增員')),
       floatingActionButton: FloatingActionButton.extended(
@@ -2839,11 +2784,10 @@ class _RecruitmentPageState extends State<RecruitmentPage>
           icon: const Icon(Icons.group_add_outlined),
           label: const Text('新增增員')),
       body: Column(children: [
-        ContactSearch(controller:search,onChange:()=>setState((){}),
-          count:filtered.length,title:'增員',lights:List.generate(3,(i)=>filtered.where((r)=>followUpLightFor(lastProgressFor(r),group:2).index==i).length)),
+        ContactSearch(controller:search,index:contactsIndex,onChange:()=>setState((){})),
         Expanded(
             child: filtered.isEmpty
-                ? const Center(child: Text('目前沒有增員名單'))
+                ? Center(child: Text(search.text.isNotEmpty||contactsIndex.selected!=null?'沒有符合條件的名單':'目前沒有增員名單'))
                 : RefreshIndicator(
                     onRefresh: load,
                     child: ListView.separated(
@@ -2860,11 +2804,11 @@ class _RecruitmentPageState extends State<RecruitmentPage>
                                   MaterialPageRoute(
                                       builder: (_) => RecruitmentDetailPage(
                                           recruitment: row)));
-                              await load();
+                              if(mounted && shouldReload())await load();
                             },
                             title: Row(children: [
                               followUpDot(
-                                  followUpLightFor(lastProgressFor(row),group:2),
+                                  FollowUpLight.values[contactsIndex.light(row)],
                                   size: 10),
                               const SizedBox(width: 7),
                               Expanded(
@@ -2876,7 +2820,7 @@ class _RecruitmentPageState extends State<RecruitmentPage>
                               )),
                             ]),
                             subtitle: Text([
-                              textOf(row['phone']),
+                              [textOf(row['phone']),contactsIndex.note(row)].where((v)=>v.isNotEmpty).join('  ·  '),
                               '來源：${textOf(row['referred_by_name']).isNotEmpty ? textOf(row['referred_by_name']) : (textOf(row['source_type']).isNotEmpty ? textOf(row['source_type']) : '自行新增')}',
                             ].where((e) => e.isNotEmpty).join('\n')),
                             trailing: PopupMenuButton<String>(
@@ -3210,479 +3154,6 @@ class _RecruitmentDetailPageState extends State<RecruitmentDetailPage> {
                           ]),
                 )))),
           ]),
-    );
-  }
-}
-
-class ReferralTreePage extends StatefulWidget {
-  const ReferralTreePage({super.key, required this.rootCustomer});
-  final Map<String, dynamic> rootCustomer;
-
-  @override
-  State<ReferralTreePage> createState() => _ReferralTreePageState();
-}
-
-class _ReferralTreePageState extends State<ReferralTreePage> {
-  final repo = Repo();
-  final search = TextEditingController();
-
-  List<Map<String, dynamic>> customers = [];
-  List<Map<String, dynamic>> contacts = [];
-  bool loading = true;
-  bool expandAll = false;
-  Map<String, dynamic>? displayRoot;
-  final Set<String> collapsed = <String>{};
-
-  @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
-  @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
-
-  Map<String, dynamic>? byId(String? id) {
-    if (id == null || id.isEmpty) return null;
-    for (final c in customers) {
-      if (c['id'].toString() == id) return c;
-    }
-    return null;
-  }
-
-  Map<String, dynamic> findTopAncestor(Map<String, dynamic> start) {
-    var current = start;
-    final visited = <String>{};
-    while (true) {
-      final id = current['id'].toString();
-      if (!visited.add(id)) return current;
-      final parent = byId(textOf(current['referred_by_customer_id']));
-      if (parent == null) return current;
-      current = parent;
-    }
-  }
-
-  Future<void> load() async {
-    final c = await repo.list('customers');
-    final p = await repo.list('contacts');
-    if (!mounted) return;
-
-    customers = c;
-    contacts = p;
-    final requested =
-        byId(widget.rootCustomer['id']?.toString()) ?? widget.rootCustomer;
-
-    setState(() {
-      displayRoot = findTopAncestor(requested);
-      loading = false;
-    });
-  }
-
-  List<Map<String, dynamic>> referralsOf(String customerId) => contacts
-      .where((e) => e['customer_id']?.toString() == customerId)
-      .toList();
-
-  List<Map<String, dynamic>> directCustomerChildren(String customerId) =>
-      customers
-          .where((e) => textOf(e['referred_by_customer_id']) == customerId)
-          .toList();
-
-  Map<String, dynamic>? convertedChild(
-    Map<String, dynamic> referral,
-    String parentId,
-  ) {
-    final direct = byId(textOf(referral['converted_customer_id']));
-    if (direct != null) return direct;
-
-    final contactId = referral['id']?.toString() ?? '';
-    for (final c in directCustomerChildren(parentId)) {
-      if (textOf(c['source_contact_id']) == contactId) return c;
-    }
-
-    // 舊資料補連結：同一推薦來源且姓名相同時視為同一人。
-    final name = textOf(referral['name']).trim();
-    if (name.isNotEmpty) {
-      for (final c in directCustomerChildren(parentId)) {
-        if (textOf(c['name']).trim() == name) return c;
-      }
-    }
-    return null;
-  }
-
-  int descendantCount(Map<String, dynamic> customer, [Set<String>? seen]) {
-    final visited = seen ?? <String>{};
-    final id = customer['id'].toString();
-    if (!visited.add(id)) return 0;
-
-    var total = 0;
-    final linked = <String>{};
-
-    for (final referral in referralsOf(id)) {
-      total++;
-      final child = convertedChild(referral, id);
-      if (child != null) {
-        linked.add(child['id'].toString());
-        total += descendantCount(child, visited);
-      }
-    }
-
-    for (final child in directCustomerChildren(id)) {
-      if (linked.contains(child['id'].toString())) continue;
-      total++;
-      total += descendantCount(child, visited);
-    }
-
-    return total;
-  }
-
-  bool subtreeMatches(Map<String, dynamic> customer, String keyword,
-      [Set<String>? seen]) {
-    if (keyword.isEmpty) return true;
-
-    final visited = seen ?? <String>{};
-    final id = customer['id'].toString();
-    if (!visited.add(id)) return false;
-
-    if (textOf(customer['name']).toLowerCase().contains(keyword)) return true;
-
-    for (final referral in referralsOf(id)) {
-      if (textOf(referral['name']).toLowerCase().contains(keyword)) return true;
-      final child = convertedChild(referral, id);
-      if (child != null && subtreeMatches(child, keyword, visited)) return true;
-    }
-
-    for (final child in directCustomerChildren(id)) {
-      if (subtreeMatches(child, keyword, visited)) return true;
-    }
-    return false;
-  }
-
-  Widget statusBadge(String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: .12),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontWeight: FontWeight.w800,
-          fontSize: 12,
-        ),
-      ),
-    );
-  }
-
-  Widget customerNode(
-    Map<String, dynamic> customer,
-    int depth,
-    Set<String> visited, {
-    String? relation,
-  }) {
-    final id = customer['id'].toString();
-    if (visited.contains(id) || depth > 40) {
-      return const SizedBox.shrink();
-    }
-
-    final nextVisited = {...visited, id};
-    final referrals = referralsOf(id);
-    final directChildren = directCustomerChildren(id);
-    final linkedCustomerIds = <String>{};
-    final keyword = search.text.trim().toLowerCase();
-
-    final hasChildren = referrals.isNotEmpty || directChildren.isNotEmpty;
-    final shouldAutoCollapse =
-        !expandAll && keyword.isEmpty && depth >= 2 && hasChildren;
-    final isCollapsed = collapsed.contains(id) || shouldAutoCollapse;
-
-    final childWidgets = <Widget>[];
-
-    if (!isCollapsed || keyword.isNotEmpty) {
-      for (final referral in referrals) {
-        final child = convertedChild(referral, id);
-
-        if (child != null) {
-          linkedCustomerIds.add(child['id'].toString());
-
-          if (keyword.isEmpty ||
-              subtreeMatches(child, keyword) ||
-              textOf(referral['name']).toLowerCase().contains(keyword)) {
-            childWidgets.add(
-              customerNode(
-                child,
-                depth + 1,
-                nextVisited,
-                relation: textOf(referral['category']),
-              ),
-            );
-          }
-        } else {
-          if (keyword.isNotEmpty &&
-              !textOf(referral['name']).toLowerCase().contains(keyword)) {
-            continue;
-          }
-
-          childWidgets.add(
-            _leafReferral(
-              referral,
-              depth + 1,
-            ),
-          );
-        }
-      }
-
-      // 補顯示已是成交客戶，但舊資料 contact 關聯缺漏的節點。
-      for (final child in directChildren) {
-        if (linkedCustomerIds.contains(child['id'].toString())) continue;
-        if (keyword.isNotEmpty && !subtreeMatches(child, keyword)) continue;
-
-        childWidgets.add(
-          customerNode(
-            child,
-            depth + 1,
-            nextVisited,
-          ),
-        );
-      }
-    }
-
-    return Padding(
-      padding: EdgeInsets.only(
-        left: depth == 0 ? 0 : 22,
-        top: depth == 0 ? 0 : 7,
-      ),
-      child: Container(
-        decoration: depth == 0
-            ? null
-            : BoxDecoration(
-                border: Border(
-                  left: BorderSide(color: Colors.grey.shade300),
-                ),
-              ),
-        padding: EdgeInsets.only(left: depth == 0 ? 0 : 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Material(
-              color: depth == 0 ? const Color(0xFFE8EEF9) : Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: hasChildren
-                    ? () {
-                        setState(() {
-                          expandAll = false;
-                          if (collapsed.contains(id)) {
-                            collapsed.remove(id);
-                          } else {
-                            collapsed.add(id);
-                          }
-                        });
-                      }
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 11, 10, 11),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              textOf(customer['name']),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w900,
-                                fontSize: 16,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              [
-                                if (relation != null &&
-                                    relation.trim().isNotEmpty)
-                                  relation.trim(),
-                                '推薦 ${referrals.length} 人',
-                                if (hasChildren)
-                                  '下層 ${descendantCount(customer)} 人',
-                              ].join(' · '),
-                              style: TextStyle(
-                                color: Colors.grey.shade700,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      statusBadge('成交客戶', Colors.green),
-                      if (hasChildren) ...[
-                        const SizedBox(width: 6),
-                        Icon(
-                          isCollapsed && keyword.isEmpty
-                              ? Icons.keyboard_arrow_down
-                              : Icons.keyboard_arrow_up,
-                          color: Colors.grey.shade700,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            ...childWidgets,
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _leafReferral(Map<String, dynamic> referral, int depth) {
-    return Padding(
-      padding: EdgeInsets.only(left: 22, top: 7),
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(
-            left: BorderSide(color: Colors.grey.shade300),
-          ),
-        ),
-        padding: const EdgeInsets.only(left: 12),
-        child: Material(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 11, 10, 11),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        textOf(referral['name']),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 16,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        textOf(referral['category']).isEmpty
-                            ? '推薦人脈'
-                            : textOf(referral['category']),
-                        style: TextStyle(
-                          color: Colors.grey.shade700,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                statusBadge(
-                  textOf(referral['status']).isEmpty
-                      ? '未聯絡'
-                      : textOf(referral['status']),
-                  textOf(referral['status']) == '已成交'
-                      ? Colors.green
-                      : textOf(referral['status']) == '待成交'
-                          ? Colors.orange
-                          : const Color(0xFF315A9B),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('推薦樹狀圖'),
-        actions: [
-          IconButton(
-            tooltip: expandAll ? '恢復精簡顯示' : '全部展開',
-            onPressed: () {
-              setState(() {
-                expandAll = !expandAll;
-                collapsed.clear();
-              });
-            },
-            icon: Icon(
-              expandAll ? Icons.unfold_less : Icons.unfold_more,
-            ),
-          ),
-          IconButton(
-            tooltip: '重新整理',
-            onPressed: load,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: loading
-          ? const Center(child: CircularProgressIndicator())
-          : displayRoot == null
-              ? const Center(child: Text('找不到推薦關係'))
-              : LayoutBuilder(
-                  builder: (context, constraints) {
-                    final maxWidth = constraints.maxWidth > 1000
-                        ? 1000.0
-                        : constraints.maxWidth;
-
-                    return RefreshIndicator(
-                      onRefresh: load,
-                      child: ListView(
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 80),
-                        children: [
-                          Align(
-                            alignment: Alignment.topCenter,
-                            child: SizedBox(
-                              width: maxWidth,
-                              child: TextField(
-                                controller: search,
-                                onChanged: (_) => setState(() {}),
-                                decoration: InputDecoration(
-                                  hintText: '搜尋樹狀圖姓名',
-                                  prefixIcon: const Icon(Icons.search),
-                                  suffixIcon: search.text.isEmpty
-                                      ? null
-                                      : IconButton(
-                                          onPressed: () {
-                                            search.clear();
-                                            setState(() {});
-                                          },
-                                          icon: const Icon(Icons.close),
-                                        ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.topCenter,
-                            child: SizedBox(
-                              width: maxWidth,
-                              child: customerNode(
-                                displayRoot!,
-                                0,
-                                <String>{},
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
     );
   }
 }

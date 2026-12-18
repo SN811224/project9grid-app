@@ -1,3 +1,5 @@
+import 'contact_index.dart';
+export 'contact_index.dart';
 import 'black_diamond.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -46,31 +48,56 @@ class OceanPanel extends StatelessWidget {
 }
 
 class ContactSearch extends StatelessWidget {
-  const ContactSearch({super.key,required this.controller,required this.onChange,required this.count,required this.title,required this.lights});
+  const ContactSearch({super.key,required this.controller,required this.onChange,required this.index});
   final TextEditingController controller;
   final VoidCallback onChange;
-  final String title;
-  final int count;
-  final List<int> lights;
+  final ContactIndex index;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16,4,16,8),
-    child: OceanPanel(child:Column(children:[
-      Row(children:[
-        Expanded(child:Text('$title  $count',style:const TextStyle(fontSize:16,fontWeight:FontWeight.w800))),
-        for(int i=0;i<3;i++) ...[
-          const SizedBox(width:10),
-          Icon(Icons.circle,size:10,color:const [Color(0xFFFF9295),Color(0xFFFFD36C),Color(0xFF6EE5BE)][i]),
-          Text(' ${lights[i]}'),
-        ],
-      ]),
-      const SizedBox(height:12),
-      TextField(controller:controller,onChanged:(_)=>onChange(),
-        style:const TextStyle(color:ink),
+  Widget build(BuildContext context){
+    final counts=index.counts;
+    Widget filter(int? i,String label,Color color,int count){
+      final active=index.selected==i;
+      void toggle(){index.selected=active?null:i; onChange();}
+      return Expanded(child:Semantics(onTap:toggle,selected:active,button:true,label:'$label $count 人',excludeSemantics:true,
+        child:Material(color:active?Colors.white:Colors.transparent,borderRadius:BorderRadius.circular(10),
+          child:InkWell(borderRadius:BorderRadius.circular(10),onTap:toggle,child:Padding(padding:const EdgeInsets.symmetric(vertical:11,horizontal:3),
+            child:FittedBox(fit:BoxFit.scaleDown,child:Row(mainAxisSize:MainAxisSize.min,children:[
+              if(i!=null)...[Icon(Icons.circle,size:10,color:active?const [Color(0xFFBA2734),Color(0xFFB67700),teal][i]:color),const SizedBox(width:4)],
+              Text('$label $count',style:TextStyle(fontSize:14,fontWeight:FontWeight.w700,color:active?ink:Colors.white)),
+            ])))))));
+    }
+    return Padding(padding:const EdgeInsets.fromLTRB(16,4,16,8),child:OceanPanel(child:Column(children:[
+      TextField(controller:controller,onChanged:(_)=>onChange(),style:const TextStyle(color:ink),
         decoration:InputDecoration(hintText:'搜尋姓名、電話、職業或公司',isDense:true,
           prefixIcon:const Icon(Icons.search),suffixIcon:controller.text.isEmpty?null:IconButton(
-            onPressed:(){controller.clear();onChange();},icon:const Icon(Icons.clear)))),
+            tooltip:'清除搜尋',onPressed:(){controller.clear();onChange();},icon:const Icon(Icons.clear)))),
+      const SizedBox(height:10),
+      Row(children:[
+        filter(null,'全部',Colors.white,counts[0]+counts[1]+counts[2]),
+        filter(0,'紅燈',const Color(0xFFFF9295),counts[0]),
+        filter(1,'黃燈',const Color(0xFFFFD36C),counts[1]),
+        filter(2,'綠燈',const Color(0xFF6EE5BE),counts[2]),
+      ]),
     ])));
+  }
+}
+
+class PhoneNotice extends StatelessWidget {
+  const PhoneNotice(this.phone,this.index,this.id,{super.key});
+  final TextEditingController phone;
+  final ContactIndex index;
+  final Object? id;
+  @override
+  Widget build(BuildContext context)=>ValueListenableBuilder<TextEditingValue>(
+    valueListenable:phone,builder:(context,v,child){
+      final matches=index.sameNumber(v.text,id);
+      if(matches.isEmpty)return const SizedBox.shrink();
+      final names=matches.take(3).map((r)=>r['name']??'未命名').join('、');
+      return Container(width:double.infinity,padding:const EdgeInsets.all(12),margin:const EdgeInsets.only(bottom:12),
+        decoration:BoxDecoration(color:const Color(0xFFFFF3D9),borderRadius:BorderRadius.circular(12)),
+        child:Text('這支電話也登記在 $names${matches.length>3?" 等 ${matches.length} 人":""} 名下。若為共用電話，可繼續儲存。',
+          style:const TextStyle(color:Color(0xFF754600),height:1.5)));
+    });
 }
 
 class SettingsPage extends StatefulWidget {

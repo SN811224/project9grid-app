@@ -1,0 +1,84 @@
+import '../lib/core/contact_index.dart';
+
+void check(bool condition, String name) {
+  if (!condition) throw StateError(name);
+}
+
+// Pure Dart smoke test for the three contact lists.
+void main() {
+  final today = DateTime(2026, 12, 18);
+  final limits = [30, 40, 15, 25, 15, 25];
+  final data = <ContactRow>[
+    {
+      'id': '1',
+      'name': 'A',
+      'phone': '0912-345-678',
+      'created_at': '2026-12-16',
+    },
+    {
+      'id': '2',
+      'name': 'B',
+      'phone': '+886 912345678',
+      'created_at': '2026-12-10',
+    },
+    {'id': '3', 'name': 'C', 'created_at': '2026-12-09'},
+    {'id': '4', 'name': 'D', 'status': '已轉客戶', 'created_at': '2026-12-08'},
+  ];
+  final logs = {
+    '1': DateTime(2026, 12, 3),
+    '2': DateTime(2026, 12, 2),
+    '3': DateTime(2026, 11, 22),
+  };
+  final list = ContactIndex(1);
+  final matches = list.search(data, logs, limits, '', now: today);
+  check(matches.map((r) => r['name']).join() == 'CBA', 'order and conversions');
+  check(list.counts.join() == '111', 'boundary counts');
+  check(
+    list.sameNumber('0912345678', '1').single['id'] == '2',
+    'same phone, different person',
+  );
+  check(list.sameNumber('', null).isEmpty, 'empty phone');
+  check(
+    list.search(data, logs, limits, '0912 345 678', now: today).length == 2,
+    'phone search',
+  );
+  list.selected = 0;
+  check(
+    list.search(data, logs, limits, '', now: today).single['name'] == 'C',
+    'light filter',
+  );
+  check(
+    list.search(data, logs, [30, 40, 12, 15, 10, 20], '', now: today).length ==
+        2,
+    'settings reload',
+  );
+  check(
+    list
+            .search(
+              data,
+              logs,
+              limits,
+              '',
+              now: today.add(const Duration(days: 14)),
+            )
+            .length ==
+        3,
+    'date rollover',
+  );
+  final closed = ContactIndex(0), recruit = ContactIndex(2);
+  check(
+    closed.search(data, {}, limits, '', now: today).first == data.first,
+    'newest customer',
+  );
+  check(closed.note(data.first) == '2 天前成交', 'do not invent a contact');
+  check(
+    recruit.search(data, {}, limits, '', now: today).first == data.last,
+    'oldest recruit',
+  );
+  check(recruit.note(data.last) == '10 天前建檔', 'created date fallback');
+  check(
+    recruit.search(data, logs, limits, 'A', now: today).single == data.first &&
+        recruit.note(data.first) == '15 天前聯絡',
+    'log refresh',
+  );
+}

@@ -23,6 +23,7 @@ class _CustomersPageState extends State<CustomersPage>
     with AutomaticKeepAliveClientMixin {
   final repo = Repo();
   final search = TextEditingController();
+  final contactsIndex=ContactIndex(0);
   List<Map<String, dynamic>> rows = [];
   Map<String, DateTime> latestDates = {};
   int revision = 0;
@@ -77,8 +78,6 @@ class _CustomersPageState extends State<CustomersPage>
     }
   }
 
-  DateTime? lastCustomerProgress(Map<String, dynamic> row) =>
-      latestDates[textOf(row['id'])] ?? parseAnyDate(row['closed_date'] ?? row['created_at']);
 
   Future<void> edit([Map<String, dynamic>? row]) async {
     final name = TextEditingController(text: textOf(row?['name']));
@@ -134,6 +133,7 @@ class _CustomersPageState extends State<CustomersPage>
                 const SizedBox(height: 18),
                 field(name, '姓名 *'),
                 field(phone, '手機'),
+                PhoneNotice(phone,contactsIndex,row?['id']),
                 field(lineId, 'LINE ID'),
                 field(birthday, '生日（民國YYY-MM-DD）'),
                 DropdownButtonFormField<String>(initialValue:sex,
@@ -223,39 +223,7 @@ class _CustomersPageState extends State<CustomersPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final keyword = search.text.trim().toLowerCase();
-    final filtered = rows.where((row) {
-      final haystack = [
-        row['name'],
-        row['phone'],
-        row['occupation'],
-        row['company'],
-      ].whereType<Object>().join(' ').toLowerCase();
-      return keyword.isEmpty || haystack.contains(keyword);
-    }).toList()
-      ..sort((a, b) {
-        // 第一順位：成交日期由新到舊
-        final closedA =
-            parseAnyDate(a['closed_date'] ?? a['created_at']) ?? DateTime(1970);
-        final closedB =
-            parseAnyDate(b['closed_date'] ?? b['created_at']) ?? DateTime(1970);
-        final closedCompare = closedB.compareTo(closedA);
-        if (closedCompare != 0) return closedCompare;
-
-        // 第二順位：同一天成交，再沿用原本燈號／追蹤天數規則
-
-        final lightA = customerFollowUpLightFor(lastCustomerProgress(a));
-        final lightB = customerFollowUpLightFor(lastCustomerProgress(b));
-        final byLight =
-            followUpPriority(lightA).compareTo(followUpPriority(lightB));
-        if (byLight != 0) return byLight;
-        final da =
-            lastCustomerProgress(a) ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final db =
-            lastCustomerProgress(b) ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return da.compareTo(db);
-      });
-
+    final filtered=contactsIndex.search(rows,latestDates,Preferences.values,search.text);
     return Scaffold(
       appBar: AppBar(title: const Text('成交客戶')),
       floatingActionButton: FloatingActionButton.extended(
@@ -265,13 +233,12 @@ class _CustomersPageState extends State<CustomersPage>
       ),
       body: Column(
         children: [
-          ContactSearch(controller:search,onChange:()=>setState((){}),
-          count:filtered.length,title:'成交',lights:List.generate(3,(i)=>filtered.where((r)=>customerFollowUpLightFor(lastCustomerProgress(r)).index==i).length)),
+          ContactSearch(controller:search,index:contactsIndex,onChange:()=>setState((){})),
         Expanded(
             child: loading
                 ? const Center(child: CircularProgressIndicator())
                 : filtered.isEmpty
-                    ? const Center(child: Text('尚無成交客戶'))
+                    ? Center(child: Text(search.text.isNotEmpty||contactsIndex.selected!=null?'沒有符合條件的名單':'尚無成交客戶'))
                     : RefreshIndicator(
                         onRefresh: load,
                         child: ListView.separated(
@@ -294,14 +261,12 @@ class _CustomersPageState extends State<CustomersPage>
                                           CustomerDetailPage(customer: row),
                                     ),
                                   );
-                                  await load();
+                                  if(mounted && (seen!=Repo.changes || loadedAt==null || DateTime.now().difference(loadedAt!).inSeconds>=30))await load();
                                 },
                                 title: Row(
                                   children: [
                                     followUpDot(
-                                      customerFollowUpLightFor(
-                                        lastCustomerProgress(row),
-                                      ),
+                                      FollowUpLight.values[contactsIndex.light(row)],
                                       size: 10,
                                     ),
                                     const SizedBox(width: 7),
@@ -318,7 +283,7 @@ class _CustomersPageState extends State<CustomersPage>
                                     ),
                                   ],
                                 ),
-                                subtitle: Text(textOf(row['phone'])),
+                                subtitle: Text([textOf(row['phone']),contactsIndex.note(row)].where((v)=>v.isNotEmpty).join('  ·  ')),
                                 trailing: PopupMenuButton<String>(
                                   onSelected: (value) async {
                                     if (value == 'edit') {
@@ -839,16 +804,17 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
                 Expanded(
                   child: FilledButton.icon(
                     onPressed: () async {
+                      final before=Repo.changes;
                       await Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (_) => CustomerPoliciesPage(customer: c),
                         ),
                       );
-                      await load();
+                      if(mounted && before!=Repo.changes)await load();
                     },
                     icon: const Icon(Icons.description_outlined),
-                    label: const Text('保單管理'),
+                    label: Text('保單管理（${policies.length}）'),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -876,24 +842,6 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
                     await confirmDelete(context,()async{await repo.remove('follow_logs',textOf(e['id']));await load();});
                   }
                 },itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('修改')),PopupMenuItem(value:'delete',child:Text('刪除'))]))),
-              sectionTitle('保單 ${policies.length} 張'),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.folder_copy_outlined),
-                  title: const Text('查看／新增／修改全部保單'),
-                  subtitle: Text('目前共 ${policies.length} 張保單'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => CustomerPoliciesPage(customer: c),
-                      ),
-                    );
-                    await load();
-                  },
-                ),
-              ),
               sectionTitle('成交前經營紀錄 ${engagementHistory.length} 筆'),
               ...engagementHistory.map((e)=>recordTile(e,earlier:true)),
             ],

@@ -229,8 +229,9 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
       ),
       body: RefreshIndicator(
         onRefresh: load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+        child: CustomScrollView(physics:const AlwaysScrollableScrollPhysics(),
+          slivers:[SliverPadding(padding:const EdgeInsets.fromLTRB(20,16,20,0),
+            sliver:SliverList.list(
           children: [
             OceanPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text('已送 $done / $total 人  ·  待送 ${total-done} 人',style:const TextStyle(fontSize:18,fontWeight:FontWeight.w800)),
@@ -275,13 +276,16 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
                   ),
                 ),
               )
-            else
-              ...visible.map((person) {
+          ])),
+          if(!loading && error==null)SliverPadding(padding:const EdgeInsets.fromLTRB(20,0,20,40),
+            sliver:SliverList.builder(itemCount:visible.length,itemBuilder:(_,index){
+                final person=visible[index];
                 final id = person['person_id']?.toString() ?? '';
                 final name = person['name']?.toString() ?? '未命名';
                 final isDelivered = delivered(id);
 
                 return Card(
+                  key:ValueKey(id),
                   margin: const EdgeInsets.only(bottom: 12),
                   child: CheckboxListTile(
                     value: isDelivered,
@@ -319,7 +323,7 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
                         : null,
                   ),
                 );
-              }),
+              })),
           ],
         ),
       ),
