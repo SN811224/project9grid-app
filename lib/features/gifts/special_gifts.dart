@@ -34,7 +34,8 @@ bool _complete(_Row g) {
   final rows = _people(g);
   return rows.isNotEmpty &&
       rows.every(_sent) &&
-      (_remaining(g['total_quantity'], rows) ?? 0) == 0;
+      (g['closed_with_spares'] == true ||
+          (_remaining(g['total_quantity'], rows) ?? 0) == 0);
 }
 
 class _Stock extends StatelessWidget {
@@ -160,6 +161,182 @@ Future<_Row> _write(GiftRepository repo, _Row? old, _Row values) async {
   return saved;
 }
 
+// Reorder a copy. Dismissing the sheet never changes the saved list.
+void _moveGift(List<_Row> items, int from, int to) {
+  if (from < to) to--;
+  final row = items.removeAt(from);
+  items.insert(to, row);
+}
+
+int _kindCount(Iterable<_Row> rows) => rows
+    .map((g) => (g['gift_name'] as String).trim().toLowerCase())
+    .toSet()
+    .length;
+
+class _GiftOrder extends StatefulWidget {
+  const _GiftOrder(this.items);
+  final List<_Row> items;
+  @override
+  State<_GiftOrder> createState() => _GiftOrderState();
+}
+
+class _GiftOrderState extends State<_GiftOrder> {
+  late final items = List<_Row>.of(widget.items);
+  final scroll = ScrollController();
+  bool saving = false;
+  String? error;
+
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
+
+  void move(int from, int to) {
+    if (saving) return;
+    setState(() {
+      _moveGift(items, from, to);
+      error = null;
+    });
+  }
+
+  Future<void> save() async {
+    if (saving) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await GiftRepository().client.rpc(
+        'sort_personal_gifts',
+        params: {
+          'gift_ids': [for (final g in items) g['id']],
+          'previous_ranks': [for (final g in items) g['display_rank'] ?? 0],
+        },
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          saving = false;
+          error = '排序未儲存，請檢查網路。若其他裝置已修改，請返回重新整理。';
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !saving,
+    child: Scaffold(
+      appBar: AppBar(title: const Text('調整禮品順序')),
+      body: SafeArea(
+        child: Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: Text(
+                '拖曳右側把手調整順序，或點上箭頭移到最上方。',
+                style: TextStyle(color: ink),
+              ),
+            ),
+            Expanded(
+              child: AbsorbPointer(
+                absorbing: saving,
+                child: ReorderableListView.builder(
+                  scrollController: scroll,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  buildDefaultDragHandles: false,
+                  itemCount: items.length,
+                  onReorder: move,
+                  itemBuilder: (context, i) {
+                    final g = items[i];
+                    final rows = _people(g);
+                    return Card(
+                      key: ValueKey(g['id']),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 32,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text('${i + 1}', style: _bold),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(g['gift_name'], style: _bold),
+                                  Text(
+                                    rows.isEmpty
+                                        ? '尚未選擇收禮人'
+                                        : '待發 ${rows.where((p) => !_sent(p)).length} 人',
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '移到最上方',
+                              icon: const Icon(Icons.vertical_align_top),
+                              onPressed: i == 0
+                                  ? null
+                                  : () {
+                                      move(i, 0);
+                                      scroll.animateTo(
+                                        0,
+                                        duration: const Duration(
+                                          milliseconds: 240,
+                                        ),
+                                        curve: Curves.easeOut,
+                                      );
+                                    },
+                            ),
+                            ReorderableDragStartListener(
+                              index: i,
+                              child: const SizedBox.square(
+                                dimension: 48,
+                                child: Icon(
+                                  Icons.drag_handle,
+                                  color: teal,
+                                  semanticLabel: '拖曳排序',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text(error!, style: const TextStyle(color: Colors.red)),
+              ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: saving ? null : save,
+                  child: Text(saving ? '儲存中…' : '儲存排序'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class SpecialGiftsPage extends StatefulWidget {
   const SpecialGiftsPage({super.key});
   @override
@@ -169,6 +346,32 @@ class SpecialGiftsPage extends StatefulWidget {
 class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
   final repo = GiftRepository();
   List<_Row> gifts = [];
+  bool archived = false;
+  final search = TextEditingController();
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  void showArchive(bool value) {
+    if (value == archived) return;
+    search.clear();
+    setState(() {
+      archived = value;
+      q = '';
+    });
+  }
+
+  Future<void> sortGifts(List<_Row> active) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => _GiftOrder(active)),
+    );
+    if (mounted && saved == true) await load();
+  }
+
   String q = '';
   bool busy = true, failed = false;
   int request = 0;
@@ -185,7 +388,9 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
           .from(_table)
           .select()
           .eq('user_id', repo.uid)
-          .order('created_at', ascending: false);
+          .order('display_rank', ascending: true, nullsFirst: false)
+          .order('created_at', ascending: false)
+          .order('id');
       if (mounted && seq == request)
         setState(() {
           gifts = rows;
@@ -219,7 +424,11 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final shown = gifts
+    final active = <_Row>[], history = <_Row>[];
+    for (final gift in gifts) {
+      (_complete(gift) ? history : active).add(gift);
+    }
+    final shown = (archived ? history : active)
         .where(
           (g) =>
               _matches(g['gift_name'], q) ||
@@ -227,13 +436,7 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
               _people(g).any((p) => _matches(_name(p), q)),
         )
         .toList();
-    final all = gifts.expand(_people).toList();
-    final pending = all.where((p) => !_sent(p));
-    final active = gifts.where((g) => !_complete(g)).length;
-    final free = gifts.fold<int>(
-      0,
-      (n, g) => n + (_remaining(g['total_quantity'], _people(g)) ?? 0),
-    );
+    final kinds = _kindCount(active);
     return Scaffold(
       appBar: AppBar(
         title: const Text('指定送禮'),
@@ -245,11 +448,13 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: create,
-        icon: const Icon(Icons.add),
-        label: const Text('新增送禮'),
-      ),
+      floatingActionButton: archived
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: create,
+              icon: const Icon(Icons.add),
+              label: const Text('新增送禮'),
+            ),
       body: RefreshIndicator(
         onRefresh: load,
         child: ListView.builder(
@@ -262,28 +467,80 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   OceanPanel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Row(
                       children: [
-                        Text(
-                          busy ? '讀取中…' : '待發 ${_qty(pending)} 份',
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
+                        const Icon(
+                          Icons.card_giftcard_outlined,
+                          color: Color(0xff9ce5d7),
+                          size: 28,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FittedBox(
+                            alignment: Alignment.centerLeft,
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              busy
+                                  ? '讀取中…'
+                                  : failed && gifts.isEmpty
+                                  ? '暫時無法讀取'
+                                  : '待發放 $kinds 種禮品',
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text('進行中 $active 筆　已完成 ${gifts.length - active} 筆'),
-                        if (free > 0) Text('另有 $free 份尚未分配'),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          children: [
+                            for (final past in [false, true])
+                              ChoiceChip(
+                                showCheckmark: false,
+                                selected: archived == past,
+                                onSelected: (_) => showArchive(past),
+                                label: Text(
+                                  past
+                                      ? '已完成 ${history.length}'
+                                      : '進行中 ${active.length}',
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (!archived && active.length > 1)
+                        TextButton.icon(
+                          icon: const Icon(Icons.sort, size: 20),
+                          label: const Text('排序'),
+                          onPressed: failed ? null : () => sortGifts(active),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   TextField(
+                    controller: search,
                     onChanged: (v) => setState(() => q = v.trim()),
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      hintText: '搜尋禮物、收禮人或備註',
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.search),
+                      hintText: archived ? '搜尋已完成的禮物、收禮人或備註' : '搜尋禮物、收禮人或備註',
+                      suffixIcon: q.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: '清除搜尋',
+                              icon: const Icon(Icons.close),
+                              onPressed: () {
+                                search.clear();
+                                setState(() => q = '');
+                              },
+                            ),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -293,9 +550,13 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
                     Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        gifts.isEmpty
-                            ? '點「新增送禮」，記錄公司周邊或旅行伴手禮，自己挑選收禮人。'
-                            : '找不到符合的送禮紀錄',
+                        q.isNotEmpty
+                            ? '找不到符合的送禮紀錄'
+                            : archived
+                            ? '還沒有已完成的送禮紀錄'
+                            : history.isNotEmpty
+                            ? '目前沒有待發放的禮品，可在「已完成」查詢紀錄。'
+                            : '點「新增送禮」，記錄公司周邊或旅行伴手禮，自己挑選收禮人。',
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -340,7 +601,10 @@ class _SpecialGiftsPageState extends State<SpecialGiftsPage> {
                         borderRadius: BorderRadius.circular(6),
                       ),
                       const SizedBox(height: 8),
-                      Text(_summary(g), style: _bold),
+                      Text(
+                        people.isEmpty ? '尚未選擇收禮人' : _summary(g),
+                        style: _bold,
+                      ),
                       if (q.isNotEmpty)
                         for (final p in people.where(
                           (p) => _matches(_name(p), q),
@@ -399,16 +663,20 @@ class _DistributionState extends State<_Distribution> {
   Future<void> deliver(_Row p, String? date) async {
     if (busy || date == p['sent']) return;
     final original = gift;
+    final changes = <String, dynamic>{
+      if (date == null) 'closed_with_spares': false,
+    };
     final updated = [
       for (final r in _people(gift))
         if (r['key'] == p['key']) {...r, 'sent': date} else r,
     ];
     setState(() {
       busy = true;
-      gift = {...original, 'recipients': updated};
+      changes['recipients'] = updated;
+      gift = {...original, ...changes};
     });
     try {
-      final result = await _write(repo, original, {'recipients': updated});
+      final result = await _write(repo, original, changes);
       if (mounted) setState(() => gift = result);
     } catch (e) {
       if (!mounted) return;
@@ -418,6 +686,31 @@ class _DistributionState extends State<_Distribution> {
       });
       _notice(context, e is _Conflict ? '名單在其他裝置有變更，請確認後再勾選' : '未能儲存，請確認連線再試');
       await reload();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> closeBatch(bool close) async {
+    if (busy) return;
+    final left = _remaining(gift['total_quantity'], _people(gift));
+    if (close &&
+        !await _confirm(
+          context,
+          '還有 $left 份未分配，要結束這批送禮嗎？收禮紀錄和剩餘數量都會保留。',
+          '結束並歸檔',
+        ))
+      return;
+    if (!mounted || busy) return;
+    setState(() => busy = true);
+    try {
+      final result = await _write(repo, gift, {'closed_with_spares': close});
+      if (mounted) setState(() => gift = result);
+    } catch (e) {
+      if (mounted) {
+        _notice(context, e is _Conflict ? '其他裝置已修改名單，請再確認' : '無法更新，請確認網路後再試');
+        await reload();
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -527,6 +820,25 @@ class _DistributionState extends State<_Distribution> {
                         ],
                       ),
                     ),
+                    if (_complete(gift))
+                      const Padding(
+                        padding: EdgeInsets.only(top: 12),
+                        child: Text('已歸入「已完成」，取消發放勾選可回到進行中。', style: _bold),
+                      ),
+                    if (all.isNotEmpty &&
+                        all.length == done.length &&
+                        (_remaining(gift['total_quantity'], all) ?? 0) > 0)
+                      OutlinedButton.icon(
+                        icon: Icon(
+                          _complete(gift)
+                              ? Icons.unarchive_outlined
+                              : Icons.archive_outlined,
+                        ),
+                        label: Text(_complete(gift) ? '繼續分配剩餘禮品' : '結束並歸檔'),
+                        onPressed: busy
+                            ? null
+                            : () => closeBatch(!_complete(gift)),
+                      ),
                     const SizedBox(height: 12),
                     TextField(
                       onChanged: (v) => setState(() => q = v),
@@ -731,6 +1043,11 @@ class _EditorState extends State<_Editor> {
       final saved = await _write(repo, widget.gift, {
         'gift_name': name.trim(),
         'total_quantity': total,
+        if (widget.gift?['closed_with_spares'] == true &&
+            (chosen.any((p) => !_sent(p)) ||
+                total != widget.gift?['total_quantity'] ||
+                _qty(chosen) != _qty(_people(widget.gift!))))
+          'closed_with_spares': false,
         // The existing schema requires a date on insert. Leave saved dates untouched.
         if (widget.gift == null) 'gift_date': _today(),
         'note': note.trim(),
