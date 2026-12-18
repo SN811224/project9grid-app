@@ -113,6 +113,7 @@ class _LoginPageState extends State<LoginPage> {
   _Entry mode = _Entry.login;
   late String? notice = widget.initialNotice;
   bool loading = false, hidden = true;
+  bool enterCode = false;
   DateTime? sentAt;
   String? sentTo;
   bool get checking =>
@@ -128,11 +129,12 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  void go(_Entry next, {String? info}) {
+  void go(_Entry next, {String? info, bool showCode = false}) {
     if (!mounted) return;
     FocusScope.of(context).unfocus();
     setState(() {
       mode = next;
+      enterCode = showCode;
       notice = info;
       hidden = true;
       otp.clear();
@@ -152,6 +154,7 @@ class _LoginPageState extends State<LoginPage> {
       setState(() => notice = '請輸入至少 6 碼的密碼。');
       return;
     }
+    if (checking && !resend && !enterCode) return;
     if (checking && !resend && !_validOtp(digits)) {
       setState(() => notice = '請輸入信裡的數字驗證碼。若收到的是連結，請直接點信中的按鈕。');
       return;
@@ -227,8 +230,8 @@ class _LoginPageState extends State<LoginPage> {
       _Entry.login => '登入',
       _Entry.register => '建立帳號',
       _Entry.forgot => '忘記密碼',
-      _Entry.verifySignup => '驗證註冊信箱',
-      _Entry.verifyReset => '驗證身分',
+      _Entry.verifySignup => enterCode ? '驗證註冊信箱' : '請查看註冊驗證信',
+      _Entry.verifyReset => enterCode ? '驗證身分' : '請查看密碼重設信',
     };
     return _AccountCard(
       children: [
@@ -258,8 +261,59 @@ class _LoginPageState extends State<LoginPage> {
           ),
           const SizedBox(height: 10),
         ],
-        if (checking) ...[
-          Text(recovery ? '若這個信箱已有帳號，請查看密碼重設信。' : '請查看註冊驗證信，完成驗證後即可登入。'),
+        if (checking && !enterCode) ...[
+          SelectableText(
+            email.text.trim(),
+            style: const TextStyle(fontWeight: FontWeight.w600, color: teal),
+          ),
+          const SizedBox(height: 12),
+          Text(recovery ? '若這個信箱已有帳號，請在最新的信件中點選' : '請在最新的註冊信中點選'),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+            decoration: BoxDecoration(
+              color: const Color(0xffedf6f6),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.mark_email_unread_outlined, color: teal),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        recovery ? 'Reset password' : 'Confirm email address',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: ink,
+                        ),
+                      ),
+                      Text(
+                        recovery ? '重設密碼' : '確認電子信箱',
+                        style: const TextStyle(color: teal),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            recovery
+                ? '請用提出申請的同一台裝置和瀏覽器開啟連結，再輸入兩次新密碼。'
+                : '請用同一台裝置和瀏覽器開啟連結。若信箱已驗證，返回登入即可。',
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '英文按鈕就是驗證連結，不需要另外輸入數字。請勿轉傳這封信。',
+            style: TextStyle(fontSize: 14, color: Color(0xff496477)),
+          ),
+        ] else if (checking) ...[
+          const Text('請輸入收信的電子信箱和最新一封信裡的數字。'),
           const SizedBox(height: 6),
           TextField(
             key: const ValueKey('verify-mail'),
@@ -270,8 +324,6 @@ class _LoginPageState extends State<LoginPage> {
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(labelText: '電子信箱'),
           ),
-          const SizedBox(height: 12),
-          const Text('若信中有數字，請在下方輸入。若是連結，請用原本的瀏覽器開啟。'),
           const SizedBox(height: 12),
           TextField(
             key: const ValueKey('otp'),
@@ -332,18 +384,24 @@ class _LoginPageState extends State<LoginPage> {
         ],
         if (notice != null) _AuthNotice(notice!),
         const SizedBox(height: 18),
-        FilledButton(
-          onPressed: loading ? null : () => submit(),
-          child: Text(
-            loading
-                ? '處理中…'
-                : checking
-                ? '確認驗證碼'
-                : recovery
-                ? '寄送密碼重設信'
-                : title,
+        if (checking && !enterCode)
+          FilledButton(
+            onPressed: loading ? null : () => go(_Entry.login),
+            child: const Text('返回登入'),
+          )
+        else
+          FilledButton(
+            onPressed: loading ? null : () => submit(),
+            child: Text(
+              loading
+                  ? '處理中…'
+                  : checking
+                  ? '確認驗證碼'
+                  : recovery
+                  ? '寄送密碼重設信'
+                  : title,
+            ),
           ),
-        ),
         if (checking) ...[
           TextButton(
             onPressed: loading ? null : () => submit(resend: true),
@@ -355,19 +413,35 @@ class _LoginPageState extends State<LoginPage> {
             onPressed: loading ? null : () => go(_Entry.forgot),
             child: const Text('忘記密碼'),
           ),
-        if (!checking)
+        if (checking && !enterCode) ...[
+          TextButton(
+            onPressed: loading ? null : () => go(mode, showCode: true),
+            child: const Text('收到的是數字驗證碼'),
+          ),
           TextButton(
             onPressed: loading
                 ? null
-                : () => go(recovery ? _Entry.verifyReset : _Entry.verifySignup),
-            child: Text(recovery ? '已有密碼重設驗證碼' : '已有註冊驗證碼'),
+                : () => go(recovery ? _Entry.forgot : _Entry.register),
+            child: const Text('修改信箱'),
           ),
-        TextButton(
-          onPressed: loading
-              ? null
-              : () => go(login ? _Entry.register : _Entry.login),
-          child: Text(login ? '沒有帳號，建立帳號' : '返回登入'),
-        ),
+        ] else ...[
+          if (!checking && mode != _Entry.register)
+            TextButton(
+              onPressed: loading
+                  ? null
+                  : () => go(
+                      recovery ? _Entry.verifyReset : _Entry.verifySignup,
+                      showCode: true,
+                    ),
+              child: Text(recovery ? '已有密碼重設驗證碼' : '已有註冊驗證碼'),
+            ),
+          TextButton(
+            onPressed: loading
+                ? null
+                : () => go(login ? _Entry.register : _Entry.login),
+            child: Text(login ? '沒有帳號，建立帳號' : '返回登入'),
+          ),
+        ],
       ],
     );
   }
