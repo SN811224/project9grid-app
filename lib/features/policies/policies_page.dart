@@ -1,3 +1,5 @@
+import 'premium_engine.dart';
+import 'quote_ui.dart';
 import 'rate_books.dart';
 import 'rider_pricing.dart';
 import '../../core/money.dart';
@@ -152,6 +154,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
 
   Future<void> edit([Map<String, dynamic>? row]) async {
     final product = TextEditingController(text: textOf(row?['product_name']));
+    final quote=QuoteInput(widget.customer,row,repo);
     final customerJob=(widget.customer['occupation_class'] as int?)??0;
     final initialJob=row==null?customerJob:((row['occupation_class'] as int?)??0);
     int policyJob=initialJob;
@@ -204,28 +207,43 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         'notes': TextEditingController(text: textOf(r['notes'])),
       });
       initPricing(riderForms.last,r['pricing_spec'] as Map?,effective.text);
-      if(r['pricing_spec']==null&&byJob(val(riderForms.last,'name')))riderForms.last['job']=policyJob;
+      if(riderForms.last['jobFixed']!=true&&byJob(val(riderForms.last,'name')))riderForms.last['job']=policyJob;
     }
 
     String? policyId=row?['id']?.toString();
     bool busy=false;
     String? error;
-    Future<void> save(BuildContext context,StateSetter redraw) async {
+    Future<void> save(BuildContext context,StateSetter redraw,{bool preview=false}) async {
       if(busy)return;
       final rate=currencyCode=='TWD'?1.0:moneyInput(exchangeRate.text);
       final amount=moneyInput(premium.text);
-      void warn(String msg)=>redraw(()=>error=msg);
+      void warn(String msg)=>redraw((){busy=false;error=msg;});
       if(product.text.trim().isEmpty){warn('請填寫商品名稱');return;}
       if(rate==null || rate<=0 || (currencyCode=='USD' && rate<=1)){warn('請填寫每 1 $currencyCode 可換得的新台幣金額');return;}
       if(amount==null || (coverage.text.trim().isNotEmpty && moneyInput(coverage.text)==null)){warn('請檢查主約保費及保額，金額不可為負數');return;}
+      redraw((){busy=true;error=null;});
+      late List<Map<String,dynamic>?> specs;
+      try {
+        specs=await quote.generate(riderForms,currencyCode,frequency,amount,effective.text);
+      } on FormatException catch(e) {
+        if(context.mounted)warn(e.message);
+        return;
+      } catch(_) {
+        if(context.mounted)warn('無法讀取適用費率，請檢查連線與欄位，或改用手動輸入。');
+        return;
+      }
+      if(!context.mounted)return;
       final riders=<Map<String,dynamic>>[];
       for(final r in riderForms){
         String v(String key)=>(r[key] as TextEditingController).text.trim();
         double? ra=moneyInput(v('premium'));
-        Map<String,dynamic>? spec;
-        if(r['auto']==true){
-          try{spec=makeSpec(r,currencyCode);}
-          on FormatException catch(e){warn("附約 ${riders.length+1} · ${e.message}");return;}
+        final spec=specs[riders.length];
+        double? basis;
+        if(spec!=null){
+          if(spec['bases'] is List){
+            final y=elapsedYears(rateDate(spec['start'])!,taiwanToday());
+            if(y>=0&&y<spec['bases'].length)basis=moneyInput(spec['bases'][y]);
+          }
           final result=quoteRider(spec,numOf(v('coverage')));
           ra=result.price;
           if(ra==null){warn("附約 ${riders.length+1} · ${result.label}");return;}
@@ -233,13 +251,13 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
             warn('尚未生效的附約，請先用手動方式記錄保費');return;
           }
         }
-        if(v('name').isEmpty || ra==null || (v('coverage').isNotEmpty && moneyInput(v('coverage'))==null)){
+        if(v('name').isEmpty || ra==null || (basis==null && v('coverage').isNotEmpty && moneyInput(v('coverage'))==null)){
           warn('請檢查每筆附約的名稱、保費和保額。免繳保費請填 0');return;
         }
         riders.add({
           if(r['id']!=null)'id':r['id'],
-          'pricing_spec':spec,
-          'name':v('name'),'coverage_amount':numOf(v('coverage')),
+          'pricing_spec':r['exclude']==true?{if(spec==null)'mode':'manual',...?spec,'exclude':true}:spec,
+          'name':v('name'),'coverage_amount':basis??numOf(v('coverage')),
           'payment_frequency':r['frequency'],
           ...premiumValues(ra,r['frequency'] as String,currencyCode,rate),
           'payment_term':blank(v('paymentTerm')),'maturity_date':blank(v('maturity')),'notes':blank(v('notes')),
@@ -249,10 +267,32 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         'occupation_class':policyJob==0?null:policyJob,'customer_id':customerId,'product_name':product.text.trim(),'insurer':insurer,
         'payment_frequency':frequency,'payment_method':frequency,'policy_status':policyStatus,
         ...premiumValues(amount,frequency,currencyCode,rate),
-        'coverage_amount':numOf(coverage.text),'effective_date':blank(effective.text),
+        'coverage_amount':numOf(coverage.text),'effective_date':policyDate(effective.text)?.toIso8601String().split('T').first??blank(effective.text),
+        'quote_profile':quote.values(),'insured_name':blank(quote.insuredName.text),
         'maturity_date':blank(maturity.text),'riders_continue_after_maturity':ridersContinue,'notes':blank(notes.text)
       };
-      redraw((){busy=true;error=null;});
+      if(preview){
+        redraw(()=>busy=false);
+        final lines=[values,...riders];
+        double regular=0,lump=0;
+        for(final line in lines){
+          final n=multiplier(frequencyOf(line));
+          if(n==0){lump+=amountOf(line);}else{regular+=amountOf(line)*n;}
+        }
+        final net=netText(values,riders);
+        await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
+          title:const Text('本期保費試算'),scrollable:true,
+          content:Text([
+            '折讓前 · $currencyCode\n年繳換算 ${moneyText(regular)} · 躉繳 ${moneyText(lump)}',
+            if(net.isNotEmpty)net,
+            '主約 · $frequency ${moneyText(amount)}',
+            for(final r in riders)riderLine(r,currencyCode),
+            '本次尚未儲存。分期與折讓為逐筆估算，送禮統計採折讓前金額。實際保費以安聯通知為準。',
+          ].join('\n\n')),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('返回編輯'))],
+        ));
+        return;
+      }
       bool masterSaved=false;
       try{
         if(policyId==null){
@@ -310,7 +350,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             maturity.text,
                             notes.text
                           ].any((e) => e.trim().isNotEmpty) ||
-                          riderForms.isNotEmpty,
+                          quote.dirty || riderForms.isNotEmpty,
                     )
                   else
                     addModalHeader(context,'編輯保單',()=>true),
@@ -328,6 +368,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     icon:const Icon(Icons.edit_outlined,size:17),label:const Text('手動輸入或補充型別'))),
                   if(manualProduct)const SizedBox(height:12),
                   if(manualProduct)field(product,'主約 / 商品名稱 *'),
+                  quote.panel(setSheet,frequency),
                   occupationClassField(policyJob,(v)=>setSheet((){
                     policyJob=v;
                     for(final r in riderForms){
@@ -452,6 +493,9 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                   ...List.generate(riderForms.length, (i) {
                     final r = riderForms[i];
                     final rf = r['frequency'] as String;
+                    final c=itemCode(val(r,'name'));
+                    final useBook=r['book']==true;
+                    final isWaiver=useBook&&waivers.contains(c);
                     return Card(
                       key:ObjectKey(r),
                       margin: const EdgeInsets.only(bottom: 12),
@@ -470,11 +514,14 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             ]),
                             TextButton.icon(onPressed:()=>chooseRider(context,r,setSheet,policyJob),icon:const Icon(Icons.search),
                               label:const Text('選擇安聯附約')),
-                            field(r['name'] as TextEditingController, '附約名稱 *'),
+                            if(useBook && c.isNotEmpty)Text("$c · ${val(r,'name')}",style:const TextStyle(fontWeight:FontWeight.w700))
+                            else field(r['name'] as TextEditingController, '附約名稱 *'),
+                            if(!isWaiver)...[
                             Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:()=>unitsDialog(context,r),icon:const Icon(Icons.calculate_outlined),label:const Text('單位數 × 每單位保額'))),
                             field(
-                                r['coverage'] as TextEditingController, '附約保額／份數',
+                                r['coverage'] as TextEditingController, useBook?'附約保額（元）':'附約保額／份數',
                                 keyboardType: const TextInputType.numberWithOptions(decimal:true)),
+                            ]else const SizedBox(height:12),
                             DropdownButtonFormField<String>(
                                 initialValue: rf,
                                 decoration: const InputDecoration(
@@ -489,9 +536,10 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                     setSheet(() => r['frequency'] = v);
                                 }),
                             const SizedBox(height: 12),
-                            PricingFields(row:r,currency:currencyCode,redraw:setSheet),
+                            quote.mode(r,setSheet),
+                            if(!useBook)PricingFields(row:r,currency:currencyCode,redraw:setSheet),
                             field(r['paymentTerm'] as TextEditingController,
-                                '附約繳費年期 / 說明'),
+                                useBook&&termRated.contains(c)?'年期（例如 20）':'附約繳費年期 / 說明'),
                             field(r['maturity'] as TextEditingController,
                                 '附約滿期日（YYYY-MM-DD）'),
                             field(r['notes'] as TextEditingController, '附約備註',
@@ -501,6 +549,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                   }),
                   const SizedBox(height: 8),
                   if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+                  OutlinedButton.icon(onPressed:busy?null:()=>save(context,setSheet,preview:true),icon:const Icon(Icons.calculate_outlined),label:const Text('試算本期保費')),
                   FilledButton(onPressed:busy?null:()=>save(context,setSheet),child:Text(busy?'儲存中…':'儲存保單')),
                 ])))))));
     if((saved==true || policyId!=null) && mounted)await load();
@@ -557,7 +606,9 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                           ? ''
                                           : '主約滿期 ${textOf(row['maturity_date'])}',
                                       '附約 $riderCount 個${row['riders_continue_after_maturity'] == true ? '・主約滿期後仍需繳費' : ''}',
+                                      if(row['quote_profile']?['same']==false)"被保險人 ${row['insured_name']??''} · 要保人 ${row['quote_profile']['ownerName']??''}",
                                       for(final r in attached(row))riderLine(r,code),
+                                      if(numOf(row['quote_profile']?['discount'])>0)netText(row,attached(row)),
                                       if(riderCount>0)'有效主附約合計（NTD）\n年繳 ${moneyText(subtotal.$1)}  ·  躉繳 ${moneyText(subtotal.$2)}',
                                     ].where((e) => e.isNotEmpty).join('\n')),
                                     trailing: PopupMenuButton<String>(

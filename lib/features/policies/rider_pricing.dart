@@ -75,7 +75,7 @@ const olderRiders = {
   "YHB2": "享健康健康保險附約(110)",
 };
 
-const occupationCodes = {'NADR', 'NAHR', 'NAMRA', 'FIR'};
+const occupationCodes = {'NADR', 'NAHR', 'NAMRA', 'FIR', 'MBR'};
 bool byJob(String name) => occupationCodes.any(
   (c) => name == agencyRiders[c] || name.toUpperCase() == c,
 );
@@ -90,16 +90,18 @@ TextEditingController control(Map r, String key) =>
 String val(Map r, String key) => control(r, key).text.trim();
 void initPricing(Map<String, dynamic> r, Map? saved, String date) {
   final spec = saved ?? const {};
-  r['auto'] = saved != null;
+  r['book']=spec['mode']=='book';
+  r['exclude']=spec['exclude']==true;
+  r['auto'] = saved != null && spec['mode']!='manual' && r['book']!=true;
   r['sex'] = spec['sex'] ?? '不分性別';
-  r['jobFixed'] = saved != null;
+  r['jobFixed'] = saved != null && spec['mode']!='manual';
   r['job'] = spec['job'] ?? 0;
   for (final key in ['version', 'start', 'age', 'unit', 'rates']) {
     r[key] = TextEditingController(
       text: spec[key]?.toString() ?? (key == 'start' ? date : ''),
     );
   }
-  r['validatedFor'] = saved == null
+  r['validatedFor'] = saved == null || r['book']==true
       ? null
       : [spec['name'], spec['currency'], spec['frequency'], spec['sex']];
 }
@@ -278,6 +280,9 @@ Future<void> chooseRider(
   if (selected != null && context.mounted && val(r, 'name') != selected)
     redraw(() {
       control(r, 'name').text = selected;
+      r['book']=true;
+      r['auto']=false;
+      r['exclude']=false;
       r['jobFixed'] = false;
       r['job'] = byJob(selected) ? policyJob : 0;
       control(r, 'rates').clear();
@@ -612,14 +617,21 @@ class PricingFields extends StatelessWidget {
 }
 
 String riderLine(Map row, String currency) {
-  final c = numOf(row['coverage_amount']);
+  var c = numOf(row['coverage_amount']);
   final spec = row['pricing_spec'];
-  final result = spec is Map ? quoteRider(spec, c) : null;
+  final result = spec is Map && spec['mode']!='manual' ? quoteRider(spec, c) : null;
+  if(spec is Map && spec['bases'] is List){
+    final d=rateDate(spec['start'])!,today=taiwanToday();
+    int y=today.year-d.year;
+    if(today.isBefore(anniversary(d,y)))y--;
+    if(y>=0 && y<spec['bases'].length)c=moneyInput(spec['bases'][y])??c;
+  }
   final price = result?.price ?? amountOf(row);
   final state = result == null
       ? '手動'
       : result.price == null
       ? '費率待確認，沿用上次儲存值'
       : '試算 · ${result.label}';
-  return "${row['name']}\n保額／份數 ${moneyText(c)}  ·  ${frequencyOf(row)} $currency ${moneyText(price)}\n$state";
+  final title=spec is Map && spec['bases'] is List?'豁免基礎':'保額／份數';
+  return "${row['name']}\n$title ${moneyText(c)}  ·  ${frequencyOf(row)} $currency ${moneyText(price)}\n$state";
 }

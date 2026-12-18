@@ -121,6 +121,28 @@ RateResult quoteRider(Map spec, double coverage, {DateTime? at}) {
   final date = at ?? taiwanToday();
   final start = rateDate(spec['start']);
   final end = rateDate(spec['end']);
+  if (spec['mode'] == 'book' && start != null) {
+    if (date.isBefore(start)) return const RateResult(0, '尚未生效');
+    if (end != null && !date.isBefore(end)) return const RateResult(0, '已到期');
+    var years = date.year - start.year;
+    if (date.isBefore(anniversary(start, years))) years--;
+    final list = spec['prices'] as List;
+    final value = years < list.length ? moneyInput(list[years]) : null;
+    final job = spec['job'];
+    final code = spec['code'];
+    final tag = spec['estimate'] == true
+        ? '案例推估'
+        : const {'DDNR2', 'DDAR3'}.contains(code) && years > 0
+        ? '同表續期估算'
+        : '費率庫';
+    final age =
+        (spec['age'] ?? 0) +
+        (const {'WPTD', 'WPR', 'TLR'}.contains(code) ? 0 : years);
+    return RateResult(
+      value,
+      '$tag · 計費 $age 歲 · 第 ${years + 1} 年${job == 0 ? "" : " · 第 $job 類"}',
+    );
+  }
   final unit = numOf(spec['unit']);
   final initial = int.tryParse('${spec['age']}');
   final job = int.tryParse('${spec['job']}') ?? 0;
@@ -159,6 +181,7 @@ RateResult quoteRider(Map spec, double coverage, {DateTime? at}) {
 double? currentRider(Map row) {
   final spec = row['pricing_spec'];
   if (spec is! Map) return null;
+  if (spec['mode']=='manual')return amountOf(row);
   return quoteRider(spec, numOf(row['coverage_amount'])).price;
 }
 

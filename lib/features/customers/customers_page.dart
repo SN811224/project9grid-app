@@ -85,6 +85,7 @@ class _CustomersPageState extends State<CustomersPage>
     final phone = TextEditingController(text: textOf(row?['phone']));
     final lineId = TextEditingController(text: textOf(row?['line_id']));
     final birthday = TextEditingController(text: textOf(row?['birthday']));
+    String sex=textOf(row?['rating_sex']);
     int jobClass = (row?['occupation_class'] as int?) ?? 0;
     final company = TextEditingController(text: textOf(row?['company']));
     final family = TextEditingController(text: textOf(row?['family_status']));
@@ -114,6 +115,7 @@ class _CustomersPageState extends State<CustomersPage>
                       phone.text,
                       lineId.text,
                       birthday.text,
+                      sex,
                       if(jobClass!=0) jobClass.toString(),
                       company.text,
                       family.text,
@@ -134,6 +136,11 @@ class _CustomersPageState extends State<CustomersPage>
                 field(phone, '手機'),
                 field(lineId, 'LINE ID'),
                 field(birthday, '生日（民國YYY-MM-DD）'),
+                DropdownButtonFormField<String>(initialValue:sex,
+                  decoration:const InputDecoration(labelText:'保險計費性別',border:OutlineInputBorder()),
+                  items:[for(final v in ['','男','女'])DropdownMenuItem(value:v,child:Text(v.isEmpty?'未設定':v))],
+                  onChanged:(v)=>setSheetState(()=>sex=v??'')),
+                const SizedBox(height:12),
                 occupationClassField(jobClass,(value)=>setSheetState(()=>jobClass=value)),
                 field(company, '公司'),
                 field(family, '家庭狀況'),
@@ -195,6 +202,7 @@ class _CustomersPageState extends State<CustomersPage>
       'phone': blank(phone.text),
       'line_id': blank(lineId.text),
       'birthday': normalizedBirthday,
+      'rating_sex':blank(sex),
       'occupation_class': jobClass==0 ? null : jobClass,
       'company': blank(company.text),
       'family_status': blank(family.text),
@@ -791,6 +799,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
                     infoRow('手機', textOf(c['phone'])),
                     infoRow('LINE', textOf(c['line_id'])),
                     infoRow('生日', formatRocBirthday(c['birthday'])),
+                    if(c['rating_sex']!=null)infoRow('計費性別',textOf(c['rating_sex'])),
                     infoRow('職業等級',c['occupation_class']==null?'未設定':'第 ${c['occupation_class']} 類'),
                     if(textOf(c['occupation']).isNotEmpty)infoRow('原職業紀錄',textOf(c['occupation'])),
                     infoRow('公司', textOf(c['company'])),
