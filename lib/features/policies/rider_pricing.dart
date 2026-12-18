@@ -69,7 +69,11 @@ const agencyRiders = {
   "FIR": "骨力強傷害醫療保險附約",
 };
 const olderMain = {"LTC": "扶力多長期照顧定期健康保險"};
-const olderRiders = {"YHR1": "一年定期住院醫療日額健康保險附約", "YHB2": "享健康健康保險附約(110)"};
+const olderRiders = {
+  "YSR1": "一年定期手術醫療健康保險附約",
+  "YHR1": "一年定期住院醫療日額健康保險附約",
+  "YHB2": "享健康健康保險附約(110)",
+};
 
 const occupationCodes = {'NADR', 'NAHR', 'NAMRA', 'FIR'};
 bool byJob(String name) => occupationCodes.any(
@@ -235,7 +239,7 @@ Future<String?> chooseAgency(BuildContext context, {required bool main}) async {
                     ),
                   ],
                 ),
-                if (older) const Text('僅列 115 年 1 月表有、11 月表未列的商品'),
+                if (older) const Text('補登歷史保單，請核對保單上的名稱及代碼'),
                 Expanded(
                   child: entries.isEmpty
                       ? const Center(child: Text('此清單查無商品'))
