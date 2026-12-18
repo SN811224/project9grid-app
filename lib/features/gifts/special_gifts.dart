@@ -25,11 +25,28 @@ bool _matches(String s, String q) =>
     s.toLowerCase().contains(q.trim().toLowerCase());
 int? _capacity(String value) {
   final n = int.tryParse(value.trim());
-  return n != null && n > 0 && n <= 2147483647 ? n : null;
+  return n != null && n >= 0 && n <= 2147483647 ? n : null;
 }
 
 int? _remaining(int? total, Iterable<_Row> rows) =>
     total == null ? null : total - _qty(rows);
+// An unknown supply is not zero. Demand includes recipients already served.
+int? _supplyAfter(int? current, String entry) {
+  final n = _capacity(entry);
+  if (n == null || (current != null && n == 0)) return null;
+  final result = (current ?? 0) + n;
+  return result <= 2147483647 ? result : null;
+}
+
+String _balanceText(int left) => left < 0
+    ? '還需追加 ${-left} 份'
+    : left == 0
+    ? '數量剛好'
+    : '剩餘可分 $left 份';
+
+int? _inHand(int? total, Iterable<_Row> people) =>
+    _remaining(total, people.where(_sent));
+
 bool _complete(_Row g) {
   final rows = _people(g);
   return rows.isNotEmpty &&
@@ -79,11 +96,11 @@ class _Stock extends StatelessWidget {
       ),
       child: Row(
         children: [
-          cell('總數量', total == null ? '未設定' : '$total 份'),
+          cell('已取得', total == null ? '待確認' : '$total 份'),
           cell('已選人數', '${people.length} 人'),
-          cell('已分配', '${_qty(people)} 份'),
+          cell('需求份數', '${_qty(people)} 份'),
           cell(
-            over ? '超出數量' : '剩餘可分',
+            over || left == null ? '還需追加' : '剩餘可分',
             left == null ? '—' : '${left.abs()} 份',
             color: over ? const Color(0xffad303b) : teal,
           ),
@@ -660,8 +677,100 @@ class _DistributionState extends State<_Distribution> {
     }
   }
 
+  Future<void> updateSupply() async {
+    if (busy) return;
+    final original = gift;
+    final int? current = original['total_quantity'];
+    final people = _people(original);
+    final issued = _qty(people.where(_sent));
+    final demand = _qty(people);
+    String entry = '';
+    final next = await showDialog<int>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, refresh) {
+          final result = _supplyAfter(current, entry);
+          final invalid =
+              entry.isNotEmpty && (result == null || result < issued);
+          return AlertDialog(
+            scrollable: true,
+            title: Text(current == null ? '確認已取得總數' : '追加禮品'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('需求 $demand 份，已發 $issued 份'),
+                const SizedBox(height: 12),
+                TextField(
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: InputDecoration(
+                    labelText: current == null ? '已取得總數（含已發）' : '本次追加份數',
+                    suffixText: '份',
+                    helperText: current == null ? null : '原有 $current 份，含已發放數量',
+                    errorText: invalid
+                        ? (result == null ? '請輸入有效份數' : '總數不能低於已發的 $issued 份')
+                        : null,
+                    errorMaxLines: 2,
+                  ),
+                  onChanged: (v) => refresh(() => entry = v),
+                ),
+                if (result != null && !invalid)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      '合計 $result 份，${_balanceText(result - demand)}',
+                      style: _bold,
+                    ),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: result == null || invalid
+                    ? null
+                    : () => Navigator.pop(c, result),
+                child: Text(current == null ? '確認總數' : '確認追加'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || next == null || busy) return;
+    setState(() => busy = true);
+    try {
+      final saved = await _write(repo, original, {
+        'total_quantity': next,
+        'closed_with_spares': false,
+      });
+      if (mounted) setState(() => gift = saved);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => busy = false);
+      await reload();
+      if (mounted)
+        _notice(
+          context,
+          e is _Conflict ? '其他裝置已更新，請核對最新數量。' : '未能確認儲存結果，請重新整理核對總數後再追加。',
+        );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> deliver(_Row p, String? date) async {
     if (busy || date == p['sent']) return;
+    final inHand = _inHand(gift['total_quantity'], _people(gift));
+    if (date != null && !_sent(p) && inHand != null && p['qty'] > inHand) {
+      _notice(context, "手上剩 $inHand 份，這位需要 ${p['qty']} 份。請先追加或調整份數。");
+      return;
+    }
     final original = gift;
     final changes = <String, dynamic>{
       if (date == null) 'closed_with_spares': false,
@@ -748,6 +857,7 @@ class _DistributionState extends State<_Distribution> {
   @override
   Widget build(BuildContext context) {
     final all = _people(gift), done = all.where(_sent).toList();
+    final inHand = _inHand(gift['total_quantity'], all);
     final rows = all
         .where(
           (p) =>
@@ -792,7 +902,8 @@ class _DistributionState extends State<_Distribution> {
                           _Stock(gift['total_quantity'], all),
                           const SizedBox(height: 10),
                           Text(
-                            '已發 ${_qty(done)} 份　待發 ${_qty(all) - _qty(done)} 份',
+                            '已發 ${_qty(done)} 份　待發 ${_qty(all) - _qty(done)} 份' +
+                                (inHand == null ? '' : '　手上剩 $inHand 份'),
                           ),
                           const SizedBox(height: 8),
                           FittedBox(
@@ -820,6 +931,14 @@ class _DistributionState extends State<_Distribution> {
                         ],
                       ),
                     ),
+                    if (!_complete(gift))
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.add_box_outlined),
+                        onPressed: busy ? null : updateSupply,
+                        label: Text(
+                          gift['total_quantity'] == null ? '確認已取得總數' : '追加禮品',
+                        ),
+                      ),
                     if (_complete(gift))
                       const Padding(
                         padding: EdgeInsets.only(top: 12),
@@ -947,11 +1066,12 @@ class _EditorState extends State<_Editor> {
   late String note = widget.gift?['note'] ?? '';
   late String stock = widget.gift?['total_quantity']?.toString() ?? '';
   int? get total => _capacity(stock);
-  bool get full => total != null && _qty(chosen) >= total!;
   String? get warning {
-    if (stock.isNotEmpty && total == null) return '總數量請輸入正整數';
-    final free = _remaining(total, chosen);
-    return free != null && free < 0 ? '超出 ${-free} 份，請調整總數量或收禮份數' : null;
+    if (stock.isNotEmpty && total == null) return '請輸入有效的非負整數';
+    final issued = _qty(chosen.where(_sent));
+    return total != null && total! < issued
+        ? '已發 $issued 份，已取得總數不能低於 $issued 份'
+        : null;
   }
 
   late List<_Row> chosen = widget.gift == null
@@ -1032,7 +1152,7 @@ class _EditorState extends State<_Editor> {
     if (busy) return;
     if (warning != null) return;
     if (name.trim().isEmpty || (chosen.isEmpty && total == null)) {
-      setState(() => error = '請填寫禮物名稱，並輸入總數量或選擇收禮人');
+      setState(() => error = '請填寫禮物名稱，並選擇收禮人或填寫已取得總數');
       return;
     }
     setState(() {
@@ -1128,8 +1248,10 @@ class _EditorState extends State<_Editor> {
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 textInputAction: TextInputAction.done,
                 decoration: const InputDecoration(
-                  labelText: '禮物總數量',
-                  hintText: '例如 15',
+                  labelText: '已取得總數（選填）',
+                  hintText: '數量未定可留白',
+                  helperText: '含已發份數。還不確定可先留白，照常選人。',
+                  helperMaxLines: 2,
                   suffixText: '份',
                 ),
                 onChanged: (v) => update(() => stock = v),
@@ -1151,7 +1273,7 @@ class _EditorState extends State<_Editor> {
                 label: const Text('選擇成交與經營客戶'),
               ),
               OutlinedButton.icon(
-                onPressed: full ? null : friend,
+                onPressed: friend,
                 icon: const Icon(Icons.person_add_alt),
                 label: const Text('加入名單外的朋友'),
               ),
@@ -1178,9 +1300,7 @@ class _EditorState extends State<_Editor> {
                         Text("${p['qty']}", style: _bold),
                         IconButton(
                           tooltip: '增加一份',
-                          onPressed: full
-                              ? null
-                              : () => update(() => p['qty']++),
+                          onPressed: () => update(() => p['qty']++),
                           icon: const Icon(Icons.add_circle_outline),
                         ),
                         IconButton(
@@ -1406,14 +1526,6 @@ class _PickerState extends State<_Picker> {
                                     ..remove('suffix')
                                     ..remove('status'),
                                 );
-                                final left = _remaining(
-                                  widget.total,
-                                  selected.values,
-                                );
-                                if (left != null && candidate['qty'] > left) {
-                                  _notice(context, '剩餘數量不足，請先調整名單或總數量');
-                                  return;
-                                }
                                 selected[key] = candidate;
                               } else {
                                 selected.remove(key);
