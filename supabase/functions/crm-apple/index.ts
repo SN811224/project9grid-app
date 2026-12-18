@@ -44,7 +44,7 @@ function calendar(data,now=new Date()){
 }
 function reminders(data){
   return data.items.filter(e=>e.today).map(e=>({
-    title:data.date+'｜'+title(e)+'｜'+(e.due.startsWith(data.date)?e.due.slice(11,16):e.due.slice(5,10)+' 到期'),
+    title:data.date+'｜'+title(e)+'｜'+(e.due.startsWith(data.date)?e.due.slice(11,16):(e.due.slice(0,10)<data.date?'逾期 '+e.due.slice(0,10):e.due.slice(5,10)+' 到期')),
     due:e.due+'+08:00',id:e.key
   }));
 }
