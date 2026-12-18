@@ -91,26 +91,6 @@ class GiftRepository {
     return user.id;
   }
 
-  double _number(dynamic value) {
-    if (value is num) return value.toDouble();
-    return double.tryParse(value?.toString() ?? '') ?? 0;
-  }
-
-  double _annualized(double amount, String frequency) {
-    switch (frequency) {
-      case '半年繳':
-        return amount * 2;
-      case '季繳':
-        return amount * 4;
-      case '月繳':
-        return amount * 12;
-      case '躉繳':
-        return 0;
-      default:
-        return amount;
-    }
-  }
-
   Future<Map<String, GiftDeliveryRecord>> giftDeliveryRecords(
     String personType,
   ) async {

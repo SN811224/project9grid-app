@@ -1,3 +1,5 @@
+import '../../mobile/device.dart';
+import '../../mobile/sync.dart';
 import '../../core/work.dart';
 import '../../core/preferences.dart';
 import '../../core/money.dart';
@@ -27,6 +29,7 @@ class _CustomersPageState extends State<CustomersPage>
   final contactsIndex=ContactIndex(0);
   List<Map<String, dynamic>> rows = [];
   Map<String, DateTime> latestDates = {};
+  DateTime? cacheDate;
   int revision = 0;
   bool loading = true;
 
@@ -57,8 +60,7 @@ class _CustomersPageState extends State<CustomersPage>
   Future<void> load() async {
     final request = ++revision;
     final version=Repo.changes;
-    try {
-      final data = await Future.wait([repo.list('customers'),repo.dates('follow_logs','customer_id,contacted_at,created_at')]);
+    void accept(Batch data,DateTime? when){
       if (!mounted || revision != request) return;
       final dates = <String, DateTime>{};
       for (final entry in data[1]) {
@@ -67,15 +69,21 @@ class _CustomersPageState extends State<CustomersPage>
         if (date != null && (dates[key] == null || date.isAfter(dates[key]!))) dates[key] = date;
       }
       setState(() {
-        seen=version; loadedAt=DateTime.now();
+        cacheDate=when;
+        if(when==null){seen=version; loadedAt=DateTime.now();}
         rows = data[0];
         latestDates = dates;
         loading = false;
       });
+    }
+    try {
+      final data = await MobileSync.load('customers',Repo.changes,()=>repo.contactRows(0),
+        request==1 ? accept : null);
+      accept(data,null);
     } catch (_) {
       if (!mounted || revision != request) return;
       setState(() => loading = false);
-      snack(context,'客戶名單更新失敗，請重新整理');
+      if(cacheDate==null)snack(context,'客戶名單更新失敗，請重新整理');
     }
   }
 
@@ -226,7 +234,8 @@ class _CustomersPageState extends State<CustomersPage>
     super.build(context);
     final filtered=contactsIndex.search(rows,latestDates,Preferences.values,search.text);
     return Scaffold(
-      appBar: AppBar(title: const Text('成交客戶')),
+      appBar: AppBar(title: const Text('成交客戶'),actions:[
+        IconButton(tooltip:'重新整理',onPressed:load,icon:const Icon(Icons.refresh_rounded))]),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => edit(),
         icon: const Icon(Icons.add),
@@ -234,6 +243,7 @@ class _CustomersPageState extends State<CustomersPage>
       ),
       body: Column(
         children: [
+          CacheStamp(cacheDate,load),
           ContactSearch(controller:search,index:contactsIndex,onChange:()=>setState((){})),
         Expanded(
             child: loading

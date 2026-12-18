@@ -70,7 +70,8 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: dart run tool/contact_index_check.dart
-      - run: if [ -d test ]; then flutter test; fi
+      - run: dart analyze lib test
+      - run: flutter test --reporter expanded
       - run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
         with:

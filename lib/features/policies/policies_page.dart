@@ -5,7 +5,6 @@ import 'rider_pricing.dart';
 import '../../core/money.dart';
 import '../../core/preferences.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common_widgets.dart';

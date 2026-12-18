@@ -1,3 +1,8 @@
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'mobile/vault.dart';
+import 'mobile/device.dart';
+import 'mobile/sync.dart';
 import 'dart:async';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'core/work.dart';
@@ -25,6 +30,7 @@ const bg = Color(0xFFF2F6F8);
 mixin _RefreshTab<T extends StatefulWidget> on State<T> {
   int get tabIndex;
   Future<void> load();
+  DateTime? cacheDate;
   int revision = 0;
   DateTime? loadedAt;
   int seen = -1;
@@ -64,7 +70,7 @@ void main() {
             padding: const EdgeInsets.all(24),
             child: Center(
               child: Text(
-                '客戶名單總表 發生畫面錯誤\n\n${details.exceptionAsString()}',
+                '頁面暫時無法顯示，請重新開啟客戶名單總表。',
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 16),
               ),
@@ -178,11 +184,15 @@ class Project9GridBootstrap extends StatefulWidget {
 
 class _Project9GridBootstrapState extends State<Project9GridBootstrap> {
   late final Future<void> _startup = _initialize();
+  final _routeStack = _AccountRoutes();
 
   Future<void> _initialize() async {
     await Supabase.initialize(
       url: supabaseUrl,
-      anonKey: supabaseKey,
+      publishableKey: supabaseKey,
+      authOptions: mobileBuild
+        ? FlutterAuthClientOptions(localStorage:DeviceSession(), detectSessionInUri:false)
+        : const FlutterAuthClientOptions(),
     ).timeout(const Duration(seconds: 15));
   }
 
@@ -190,6 +200,11 @@ class _Project9GridBootstrapState extends State<Project9GridBootstrap> {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      navigatorObservers: [_routeStack],
+      locale: const Locale.fromSubtags(languageCode:'zh',scriptCode:'Hant',countryCode:'TW'),
+      supportedLocales: const [Locale.fromSubtags(languageCode:'zh',scriptCode:'Hant',countryCode:'TW')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder:(context,child)=>mobileBuild ? PrivacyGate(child:child!) : child!,
       title: '客戶名單總表',
       theme: appTheme(),
       home: FutureBuilder<void>(
@@ -292,14 +307,10 @@ class StartupErrorPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     const Text(
-                      'Supabase 連線初始化沒有成功。請把下方訊息截圖給我。',
+                      '請確認網路連線和裝置儲存空間後，重新開啟 App。',
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 16),
-                    SelectableText(
-                      '$error',
-                      textAlign: TextAlign.center,
-                    ),
                   ],
                 ),
               ),
@@ -321,7 +332,15 @@ class ShellPage extends StatefulWidget {
 class _ShellPageState extends State<ShellPage> {
   late int index;
   final visited = <int>{};
+  final tabStack = GlobalKey();
   late List<Widget> pages=makePages();
+  int uploaded=0;
+  final mirror=MobileSync.current.value;
+  void _onUpload(){
+    if(mirror==null || uploaded==mirror!.sentRevision)return;
+    uploaded=mirror!.sentRevision;
+    Repo.changes++;
+  }
   void _settingsChanged(){
     if(mounted)setState(()=>pages=makePages());
   }
@@ -336,6 +355,7 @@ class _ShellPageState extends State<ShellPage> {
   @override
   void initState() {
     super.initState();
+    mirror?.addListener(_onUpload);
     index = shellIndexNotifier.value;
     visited.add(index);
     shellIndexNotifier.addListener(_syncIndex);
@@ -352,6 +372,7 @@ class _ShellPageState extends State<ShellPage> {
 
   @override
   void dispose() {
+    mirror?.removeListener(_onUpload);
     shellIndexNotifier.removeListener(_syncIndex);
     Preferences.revision.removeListener(_settingsChanged);
     super.dispose();
@@ -359,14 +380,45 @@ class _ShellPageState extends State<ShellPage> {
 
   @override
   Widget build(BuildContext context) {
-    final tabs=pages;
+    return AdaptiveShell(index: index, visited: visited, pages: pages, stackKey: tabStack);
+  }
+}
+
+class AdaptiveShell extends StatelessWidget {
+  const AdaptiveShell({super.key, required this.index, required this.visited, required this.pages, this.stackKey});
+  final Key? stackKey;
+  final int index;
+  final Set<int> visited;
+  final List<Widget> pages;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide=MediaQuery.sizeOf(context).width>=760;
+    final body=IndexedStack(key:stackKey,index:index,children:[
+      for(int i=0;i<pages.length;i++)
+        if(visited.contains(i)) HeroMode(enabled:index==i,
+            child:TickerMode(enabled:index==i,child:pages[i]))
+        else const SizedBox.shrink(),
+    ]);
     return Scaffold(
-      body: IndexedStack(index: index, children: [
-        for (int i = 0; i < tabs.length; i++)
-          if (visited.contains(i)) TickerMode(enabled: index == i, child: tabs[i])
-          else const SizedBox.shrink(),
-      ]),
-      bottomNavigationBar: mainNavigationBar(context, index),
+      body:wide?Row(children:[
+        SafeArea(right:false,child:NavigationRail(
+          selectedIndex:index,
+          labelType:NavigationRailLabelType.all,
+          groupAlignment:-.55,scrollable:true,
+          indicatorColor:const Color(0xffccf2e9),
+          onDestinationSelected:(i)=>shellIndexNotifier.value=i,
+          destinations:const [
+            NavigationRailDestination(icon:Icon(Icons.home_rounded),label:Text('首頁')),
+            NavigationRailDestination(icon:Icon(Icons.people),label:Text('客戶')),
+            NavigationRailDestination(icon:Icon(Icons.grid_view),label:Text('九宮格')),
+            NavigationRailDestination(icon:Icon(Icons.handshake_outlined),label:Text('經營')),
+            NavigationRailDestination(icon:Icon(Icons.group_add_outlined),label:Text('增員')),
+          ])),
+        const VerticalDivider(width:1),
+        Expanded(child:body)
+      ]):body,
+      bottomNavigationBar:wide?null:mainNavigationBar(context,index),
     );
   }
 }
@@ -446,14 +498,8 @@ class _DashboardPageState extends State<DashboardPage>
   Future<void> load() async {
     stamp();
     final request = ++revision;
-    try {
-    final data = await Future.wait<List<Map<String, dynamic>>>([
-      repo.list('customers',columns:'id,name,birthday,source_contact_id,source_prospect_id'),
-      repo.list('contacts',columns:'id,name,category,customer_id,birthday,converted_customer_id'),
-      repo.client.from('prospects').select('id,name,birthday,status,source_contact_id,source_category,referred_by_prospect_id,converted_customer_id').eq('user_id', repo.uid),
-      repo.client.from('recruitments').select('id').eq('user_id', repo.uid),
-    ]);
-    if (!mounted || request != revision) return;
+    void accept(Batch data,DateTime? when){
+      if (!mounted || request != revision) return;
     final customers = data[0];
     final contacts = _gridEntries(customers, data[1], data[2]);
     final newCounts = {
@@ -514,16 +560,27 @@ class _DashboardPageState extends State<DashboardPage>
     upcoming.sort((a,b)=>(a['_order'] as int).compareTo(b['_order'] as int));
     if (!mounted) return;
     setState(() {
+        cacheDate=when;
       counts = newCounts;
       birthdays = upcoming;
       gridCompletion = completion.clamp(0.0, 1.0);
       loading = false;
     });
+    }
+    try {
+      final data = await MobileSync.load('home',Repo.changes,()=>Future.wait([
+        repo.summaryRows('customers','id,name,birthday,source_contact_id,source_prospect_id'),
+        repo.summaryRows('contacts','id,name,category,customer_id,birthday,converted_customer_id'),
+        repo.summaryRows('prospects','id,name,birthday,status,source_contact_id,source_category,referred_by_prospect_id,converted_customer_id'),
+        repo.summaryRows('recruitments','id'),
+      ]),
+        request==1 ? accept : null);
+      accept(data,null);
     } catch (_) {
       if (request==revision) loadedAt=null;
       if (!mounted || request != revision) return;
       setState(() => loading = false);
-      snack(context, '首頁更新失敗，請點右上角重新整理');
+      if(cacheDate==null)snack(context, '首頁更新失敗，請點右上角重新整理');
     }
   }
 
@@ -552,13 +609,25 @@ class _DashboardPageState extends State<DashboardPage>
             if(mounted)load();
           }),
           IconButton(tooltip: '重新整理', onPressed: load,icon: const Icon(Icons.refresh_rounded)),
-          IconButton(tooltip: '登出',onPressed: () => Supabase.instance.client.auth.signOut(),icon: const Icon(Icons.logout)),
+          IconButton(tooltip: '登出',onPressed: () async {
+            final pending=MobileSync.current.value?.pending.length??0;
+            final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+              title:const Text('登出此裝置？'),
+              content:Text(pending==0?'你可以用原本的帳號重新登入。':'還有 $pending 筆經營紀錄尚未同步，請保留 App 並重新登入同一帳號。'),
+              actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),
+                FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('登出'))]));
+            if(yes==true && mounted){
+              try{await Supabase.instance.client.auth.signOut(scope:SignOutScope.local);}
+              catch(_){if(context.mounted)snack(context,'登出未完成，請重試');}
+            }
+          },icon: const Icon(Icons.logout)),
         ]),
       body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760),
         child: RefreshIndicator(onRefresh: load,child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16,8,16,36),
           children: [
+            CacheStamp(cacheDate,load),
             Container(
               padding: const EdgeInsets.fromLTRB(14,18,14,14),
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(22),
@@ -587,6 +656,7 @@ class _DashboardPageState extends State<DashboardPage>
                     ]))),
               ])),
             const SizedBox(height: 12),
+            const UploadStatus(),
             WorkHome(key:ValueKey(revision)),
             const SizedBox(height: 12),
             Row(children: [
@@ -692,14 +762,10 @@ class _GridPageState extends State<GridPage>
   Future<void> load() async {
     stamp();
     final request = ++revision;
-    try {
-      final data = await Future.wait([
-        repo.list('customers',columns:'id,name,phone,source_prospect_id'),
-        repo.list('contacts',columns:'id,customer_id,category'),
-        repo.list('prospects',columns:'id,name,phone,status,source_contact_id,source_category,referred_by_prospect_id,converted_customer_id'),
-      ]);
+    void accept(Batch data,DateTime? when){
       if (!mounted || request != revision) return;
       setState(() {
+        cacheDate=when;
         closed = data[0];
         active = data[2].where((p) => p['status'] != '已轉客戶' && p['converted_customer_id'] == null).toList();
         contacts = _gridEntries(closed, data[1],data[2]);
@@ -707,11 +773,20 @@ class _GridPageState extends State<GridPage>
         if (!active.any((p) => p['id'] == activeId)) activeId = null;
         loadingGrid = false;
       });
+    }
+    try {
+      final data = await MobileSync.load('grid',Repo.changes,()=>Future.wait([
+        repo.summaryRows('customers','id,name,phone,source_prospect_id'),
+        repo.summaryRows('contacts','id,customer_id,category'),
+        repo.summaryRows('prospects','id,name,phone,status,source_contact_id,source_category,referred_by_prospect_id,converted_customer_id'),
+      ]),
+        request==1 ? accept : null);
+      accept(data,null);
     } catch (_) {
       if (request==revision) loadedAt=null;
       if (!mounted || request != revision) return;
       setState(() => loadingGrid = false);
-      snack(context, '九宮格更新失敗，請重新整理');
+      if(cacheDate==null)snack(context, '九宮格更新失敗，請重新整理');
     }
   }
 
@@ -844,6 +919,7 @@ class _GridPageState extends State<GridPage>
           children: [
             Row(children: [menu(false,'成交客戶',closed.length),const SizedBox(width: 8),menu(true,'經營客戶',active.length)]),
             const SizedBox(height: 16),
+            CacheStamp(cacheDate,load),
             if (loadingGrid) const LinearProgressIndicator()
             else if (customer != null) OceanPanel(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
@@ -1461,8 +1537,7 @@ class _ProspectsPageState extends State<ProspectsPage>
   Future<void> load() async {
     stamp();
     final request = ++revision;
-    try {
-      final data = await Future.wait([repo.list('prospects'), repo.dates('engagement_logs','prospect_id,engaged_on,engaged_at')]);
+    void accept(Batch data,DateTime? when){
       if (!mounted || request != revision) return;
       final dates = <String, DateTime>{};
       for (final e in data[1]) {
@@ -1471,12 +1546,18 @@ class _ProspectsPageState extends State<ProspectsPage>
         if (d != null && (dates[id] == null || d.isAfter(dates[id]!))) dates[id] = d;
       }
       setState(() {
+        cacheDate=when;
         rows = data[0];
         latest = dates;
       });
+    }
+    try {
+      final data = await MobileSync.load('prospects',Repo.changes,()=>repo.contactRows(1),
+        request==1 ? accept : null);
+      accept(data,null);
     } catch (_) {
       if(request==revision) loadedAt=null;
-      if (mounted && request == revision) snack(context, '名單更新失敗，請重新整理');
+      if (mounted && request == revision) if(cacheDate==null)snack(context, '名單更新失敗，請重新整理');
     }
   }
 
@@ -1727,12 +1808,13 @@ class _ProspectsPageState extends State<ProspectsPage>
     super.build(context);
     final active=contactsIndex.search(rows,latest,Preferences.values,search.text);
     return Scaffold(
-      appBar: AppBar(title: const Text('經營')),
+      appBar: AppBar(title: const Text('經營'),actions:[IconButton(tooltip:'重新整理',onPressed:load,icon:const Icon(Icons.refresh_rounded))]),
       floatingActionButton: FloatingActionButton.extended(
           onPressed: () => edit(),
           icon: const Icon(Icons.person_add_alt_1),
           label: const Text('新增經營')),
       body: Column(children: [
+        CacheStamp(cacheDate,load),
         ContactSearch(controller:search,index:contactsIndex,onChange:()=>setState((){})),
         Expanded(
             child: active.isEmpty
@@ -1932,15 +2014,57 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
   final search = TextEditingController();
   List<Map<String, dynamic>> logs = [];
   String get prospectId => widget.prospect['id'].toString();
+  final mirror = MobileSync.current.value;
+  int historyRevision = 0, uploadRevision = 0;
+  DateTime? historyCached;
+  bool historyError = false;
   @override
   void initState() {
     super.initState();
+    uploadRevision = mirror?.sentRevision ?? 0;
+    mirror?.addListener(pendingChanged);
     load();
   }
 
+  @override
+  void dispose() {
+    mirror?.removeListener(pendingChanged);
+    search.dispose();
+    super.dispose();
+  }
+
+  void pendingChanged() {
+    final m = mirror;
+    if (!mounted || m == null || !m.active) return;
+    setState(() {
+      final sent = m.lastSent;
+      if (uploadRevision != m.sentRevision && sent?['prospect_id'] == prospectId) {
+        logs = [sent!, ...logs.where((e) => e['id'] != sent['id'])];
+      }
+    });
+    if (uploadRevision != m.sentRevision) {
+      uploadRevision = m.sentRevision;
+      if (m.lastSent?['prospect_id'] == prospectId) unawaited(load());
+    }
+  }
+
   Future<void> load() async {
-    final x = await repo.engagementLogs(prospectId);
-    if (mounted) setState(() => logs = x);
+    final request = ++historyRevision;
+    void accept(Batch data, DateTime? time) {
+      if (!mounted || request != historyRevision) return;
+      setState(() {
+        logs = data.first;
+        historyCached = time;
+        historyError = false;
+      });
+    }
+    try {
+      final data = await MobileSync.load('history:$prospectId', Repo.changes,
+          () async => [await repo.engagementLogs(prospectId)], request == 1 ? accept : null);
+      accept(data, null);
+    } catch (_) {
+      if (mounted && request == historyRevision) setState(() => historyError = true);
+    }
   }
 
   Future<void> addLog() => _writeLog(null);
@@ -1954,7 +2078,7 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
     final when = TextEditingController(text: initialDate);
     final status = TextEditingController(text: textOf(row?['status_note']));
     final content = TextEditingController(text: textOf(row?['content']));
-    bool saving = false;
+    bool saving = false, queued = false;
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -1985,7 +2109,11 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
                 'status_note': blank(status.text),
                 'content': content.text.trim(),
               };
-              if (row == null) {
+              if (row == null && mirror != null && mirror!.available) {
+                await mirror!.addNote(prospectId, values);
+                queued = true;
+                Repo.changes++;
+              } else if (row == null) {
                 await repo.insert('engagement_logs', {...values, 'prospect_id': prospectId});
               } else {
                 await _checkedUpdate(repo, 'engagement_logs', row['id'].toString(), values);
@@ -2027,6 +2155,10 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
       ),
     );
     if (!mounted || saved != true) return;
+    if (queued) {
+      snack(context, '已儲存到本機，連線後會自動同步');
+      return;
+    }
     try {
       await load();
       if (mounted) snack(context, row == null ? '經營紀錄已新增' : '經營紀錄已修改');
@@ -2083,6 +2215,7 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
   Widget build(BuildContext context) {
     final p = widget.prospect;
     final k = search.text.trim().toLowerCase();
+    final logs = mergeNotes(this.logs, mirror?.pending ?? [], prospectId);
     final filtered = logs
         .where((e) =>
             k.isEmpty ||
@@ -2110,7 +2243,9 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
     });
 
     return Scaffold(
-      appBar: AppBar(title: Text(textOf(p['name']))),
+      appBar: AppBar(title: Text(textOf(p['name'])), actions: [
+        IconButton(onPressed: load, icon: const Icon(Icons.refresh), tooltip: '重新整理'),
+      ]),
       bottomNavigationBar: mainNavigationBar(context, 3),
       floatingActionButton: FloatingActionButton.extended(
           onPressed: addLog,
@@ -2119,6 +2254,10 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
       body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
           children: [
+            const UploadStatus(),
+            CacheStamp(historyCached, load),
+            if (historyError && historyCached == null)
+              ListTile(title: const Text('無法更新經營歷程'), trailing: TextButton(onPressed: load, child: const Text('重試'))),
             Card(
                 child: Padding(
                     padding: const EdgeInsets.all(18),
@@ -2198,8 +2337,15 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
                 height: 92,
                 child: Card(
                     child: ListTile(
-                  onTap: () => editLog(e),
-                  leading: const Icon(Icons.history),
+                  onTap: e['_pending'] == true
+                      ? () => showDialog<void>(context: context, builder: (dialog) => AlertDialog(
+                          title: const Text('經營紀錄待同步'),
+                          content: SingleChildScrollView(child: SelectableText([textOf(e['status_note']),textOf(e['content'])]
+                              .where((t) => t.isNotEmpty).join('\n'))),
+                          actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('關閉'))],
+                        ))
+                      : () => editLog(e),
+                  leading: Icon(e['_pending'] == true ? Icons.cloud_upload_outlined : Icons.history),
                   title: Text(
                     textOf(e['content']),
                     maxLines: 2,
@@ -2213,7 +2359,7 @@ class _ProspectDetailPageState extends State<ProspectDetailPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: PopupMenuButton<String>(
+                  trailing: e['_pending'] == true ? const Text('待同步') : PopupMenuButton<String>(
                     onSelected: (value) async {
                       if (value == 'edit') {
                         await editLog(e);
@@ -2269,8 +2415,7 @@ class _RecruitmentPageState extends State<RecruitmentPage>
   Future<void> load() async {
     stamp();
     final request = ++revision;
-    try {
-      final data = await Future.wait([repo.list('recruitments'), repo.dates('recruitment_logs','recruitment_id,recruited_on')]);
+    void accept(Batch data,DateTime? when){
       if (!mounted || request != revision) return;
       final dates = <String, DateTime>{};
       for (final e in data[1]) {
@@ -2279,12 +2424,18 @@ class _RecruitmentPageState extends State<RecruitmentPage>
         if (d != null && (dates[id] == null || d.isAfter(dates[id]!))) dates[id] = d;
       }
       setState(() {
+        cacheDate=when;
         rows = data[0];
         latest = dates;
       });
+    }
+    try {
+      final data = await MobileSync.load('recruitments',Repo.changes,()=>repo.contactRows(2),
+        request==1 ? accept : null);
+      accept(data,null);
     } catch (_) {
       if(request==revision) loadedAt=null;
-      if (mounted && request == revision) snack(context, '名單更新失敗，請重新整理');
+      if (mounted && request == revision) if(cacheDate==null)snack(context, '名單更新失敗，請重新整理');
     }
   }
 
@@ -2431,12 +2582,13 @@ class _RecruitmentPageState extends State<RecruitmentPage>
     super.build(context);
     final filtered=contactsIndex.search(rows,latest,Preferences.values,search.text);
     return Scaffold(
-      appBar: AppBar(title: const Text('增員')),
+      appBar: AppBar(title: const Text('增員'),actions:[IconButton(tooltip:'重新整理',onPressed:load,icon:const Icon(Icons.refresh_rounded))]),
       floatingActionButton: FloatingActionButton.extended(
           onPressed: () => edit(),
           icon: const Icon(Icons.group_add_outlined),
           label: const Text('新增增員')),
       body: Column(children: [
+        CacheStamp(cacheDate,load),
         ContactSearch(controller:search,index:contactsIndex,onChange:()=>setState((){})),
         Expanded(
             child: filtered.isEmpty

@@ -38,6 +38,35 @@ bool _validMailbox(String s) =>
     RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(s);
 bool _validOtp(String s) => RegExp(r'^[0-9]{6,10}$').hasMatch(s);
 
+// Logout can arrive while a modal is open behind the device lock. Remove
+// those routes without an exit animation to avoid exposing an old account.
+class _AccountRoutes extends NavigatorObserver {
+  final _open = <Route<dynamic>>[];
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _open.add(route);
+  }
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _open.remove(route);
+  }
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _open.remove(route);
+  }
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute == null) return;
+    final index = _open.indexOf(oldRoute);
+    if (index >= 0 && newRoute != null) _open[index] = newRoute;
+  }
+  void reset() {
+    for (final route in _open.skip(1).toList().reversed) {
+      if (route.isActive) navigator?.removeRoute(route);
+    }
+  }
+}
+
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
   @override
@@ -56,6 +85,16 @@ class _AuthGateState extends State<AuthGate> {
     events = auth.onAuthStateChange.listen(
       (event) {
         if (!mounted) return;
+        if (event.event == AuthChangeEvent.signedOut) {
+          final routes = context.findAncestorStateOfType<_Project9GridBootstrapState>()?._routeStack;
+          if (routes != null) {
+            routes.reset();
+          } else {
+            Navigator.of(context).popUntil((r) => r.isFirst);
+          }
+          shellIndexNotifier.value=0;
+        }
+        MobileSync.bind(event.session?.user.id);
         setState(() {
           ready = true;
           problem = null;
@@ -106,7 +145,7 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final auth = Supabase.instance.client.auth;
+  late final auth = Supabase.instance.client.auth;
   final email = TextEditingController(),
       password = TextEditingController(),
       otp = TextEditingController();
@@ -129,7 +168,28 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  // A browser cannot complete a PKCE challenge issued in a native process.
+  // Keep both steps of mail-based self-service in the same browser.
+  Future<void> openWeb(_Entry target) async {
+    final label=target==_Entry.forgot?'忘記密碼':'沒有帳號，建立帳號';
+    final proceed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:Text(target==_Entry.forgot?'重設密碼':'建立帳號'),
+      content:Text('在網頁登入畫面點選「$label」，並用同一個瀏覽器開啟驗證信。若網頁已登入，請先登出網頁版。完成後請回到 App 登入。'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('開啟網頁'))]));
+    if(proceed!=true || !mounted)return;
+    try{
+      if(await launchUrl(Uri.parse(_authRedirect),mode:LaunchMode.externalApplication))return;
+    }catch(_){}
+    if(mounted)setState(()=>notice='無法開啟瀏覽器，請前往 $_authRedirect');
+  }
+
   void go(_Entry next, {String? info, bool showCode = false}) {
+    if(mobileBuild && !showCode && (next==_Entry.register || next==_Entry.forgot || next==_Entry.verifySignup)){
+      if(info!=null)setState(()=>notice=info);
+      unawaited(openWeb(next));
+      return;
+    }
     if (!mounted) return;
     FocusScope.of(context).unfocus();
     setState(() {
@@ -238,7 +298,7 @@ class _LoginPageState extends State<LoginPage> {
         const OceanPanel(
           child: Column(
             children: [
-              Icon(Icons.grid_view_rounded, color: Color(0xFF9BF0DA), size: 40),
+              Icon(Icons.contacts_rounded, color: Color(0xFF9BF0DA), size: 40),
               SizedBox(height: 8),
               FittedBox(
                 child: Text(
@@ -425,7 +485,7 @@ class _LoginPageState extends State<LoginPage> {
             child: const Text('修改信箱'),
           ),
         ] else ...[
-          if (!checking && mode != _Entry.register)
+          if (!mobileBuild && !checking && mode != _Entry.register)
             TextButton(
               onPressed: loading
                   ? null
