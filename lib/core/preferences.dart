@@ -1,3 +1,4 @@
+import 'work_settings.dart';
 import 'contact_index.dart';
 export 'contact_index.dart';
 import 'black_diamond.dart';
@@ -145,6 +146,9 @@ class _SettingsPageState extends State<SettingsPage> {
       if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
       SizedBox(width:double.infinity,child:FilledButton(onPressed:busy?null:save,child:Text(busy?'儲存中…':'儲存設定')))]))),
     body:AbsorbPointer(absorbing:busy,child:ListView(padding:const EdgeInsets.all(16),children:[
+      Card(child:ListTile(leading:const Icon(Icons.event_available,color:teal),title:const Text('提醒與 iPhone 同步',style:TextStyle(fontWeight:FontWeight.w800)),subtitle:const Text('提前天數、行事曆訂閱、提醒事項捷徑'),trailing:const Icon(Icons.chevron_right),
+        onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const WorkSettings())))),
+      const SizedBox(height:12),
       const OceanPanel(child:Text('追蹤燈號  /  天數\n三份名單分開設定，從最近一次聯絡日算起。',style:TextStyle(height:1.65))),
       const SizedBox(height:12),
       for(int i=0;i<6;i+=2)group(['成交客戶','經營客戶','增員'][i~/2],Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

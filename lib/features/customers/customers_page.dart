@@ -1,3 +1,4 @@
+import '../../core/work.dart';
 import '../../core/preferences.dart';
 import '../../core/money.dart';
 import 'package:flutter/material.dart';
@@ -726,6 +727,9 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
       appBar: AppBar(
         title: Text(textOf(c['name'])),
         actions: [
+          IconButton(tooltip:'新增待辦或預約',icon:const Icon(Icons.add_task),onPressed:()async{
+            if(await editTask(context,customer:customerId)&&context.mounted)snack(context,'已加入工作清單');
+          }),
           IconButton(
             tooltip: '重新整理經營紀錄',
             icon: const Icon(Icons.refresh),

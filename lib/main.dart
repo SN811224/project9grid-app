@@ -1,3 +1,4 @@
+import 'core/work.dart';
 import 'core/preferences.dart';
 import 'features/referrals/referral_tree_page.dart' as tree;
 import 'package:flutter/material.dart';
@@ -899,6 +900,7 @@ class _DashboardPageState extends State<DashboardPage>
           IconButton(tooltip:'設定',icon:const Icon(Icons.settings_outlined),onPressed:() async {
             final saved=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>const SettingsPage()));
             if(saved==true && context.mounted)snack(context,'燈號與送禮級距已更新');
+            if(mounted)load();
           }),
           IconButton(tooltip: '重新整理', onPressed: load,icon: const Icon(Icons.refresh_rounded)),
           IconButton(tooltip: '登出',onPressed: () => Supabase.instance.client.auth.signOut(),icon: const Icon(Icons.logout)),
@@ -935,7 +937,9 @@ class _DashboardPageState extends State<DashboardPage>
                         borderRadius: BorderRadius.circular(8),backgroundColor: Colors.white24,color: const Color(0xFF80E4CD)),
                     ]))),
               ])),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            WorkHome(key:ValueKey(revision)),
+            const SizedBox(height: 12),
             Row(children: [
               const Icon(Icons.cake_outlined,color: jade),
               const SizedBox(width: 8),

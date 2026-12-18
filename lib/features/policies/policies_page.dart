@@ -187,6 +187,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         TextEditingController(text: textOf(row?['coverage_amount']));
     final effective =
         TextEditingController(text: textOf(row?['effective_date']));
+    final years=TextEditingController(text:textOf(row?['payment_years']));
     final maturity = TextEditingController(text: textOf(row?['maturity_date']));
     final notes = TextEditingController(text: textOf(row?['notes']));
     bool ridersContinue = row?['riders_continue_after_maturity'] == true;
@@ -218,6 +219,10 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
       final rate=currencyCode=='TWD'?1.0:moneyInput(exchangeRate.text);
       final amount=moneyInput(premium.text);
       void warn(String msg)=>redraw((){busy=false;error=msg;});
+      final term=int.tryParse(years.text.trim());
+      if(frequency!='躉繳'&&years.text.trim().isNotEmpty&&(term==null||term<1||term>150)){warn('請核對主約繳費年期');return;}
+      final start=policyDate(effective.text),end=policyDate(maturity.text);
+      if((effective.text.trim().isNotEmpty&&start==null)||(maturity.text.trim().isNotEmpty&&end==null)||(start!=null&&end!=null&&!end.isAfter(start))){warn('請核對生效日及滿期日');return;}
       if(product.text.trim().isEmpty){warn('請填寫商品名稱');return;}
       if(rate==null || rate<=0 || (currencyCode=='USD' && rate<=1)){warn('請填寫每 1 $currencyCode 可換得的新台幣金額');return;}
       if(amount==null || (coverage.text.trim().isNotEmpty && moneyInput(coverage.text)==null)){warn('請檢查主約保費及保額，金額不可為負數');return;}
@@ -269,7 +274,8 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         ...premiumValues(amount,frequency,currencyCode,rate),
         'coverage_amount':numOf(coverage.text),'effective_date':policyDate(effective.text)?.toIso8601String().split('T').first??blank(effective.text),
         'quote_profile':quote.values(),'insured_name':blank(quote.insuredName.text),
-        'maturity_date':blank(maturity.text),'riders_continue_after_maturity':ridersContinue,'notes':blank(notes.text)
+        'payment_years':frequency=='躉繳'?null:term,
+        'maturity_date':end?.toIso8601String().split('T').first,'riders_continue_after_maturity':ridersContinue,'notes':blank(notes.text)
       };
       if(preview){
         redraw(()=>busy=false);
@@ -347,7 +353,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                             premium.text,
                             coverage.text,
                             effective.text,
-                            maturity.text,
+                            maturity.text,years.text,
                             notes.text
                           ].any((e) => e.trim().isNotEmpty) ||
                           quote.dirty || riderForms.isNotEmpty,
@@ -459,6 +465,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                   }),
                   field(coverage, '主約保額（$currencyCode）', keyboardType: const TextInputType.numberWithOptions(decimal:true)),
                   field(effective, '生效日（YYYY-MM-DD）'),
+                  if(frequency!='躉繳') field(years,'主約繳費年期（年，供提醒用）',keyboardType:TextInputType.number),
                   field(maturity, '主約滿期日（YYYY-MM-DD）'),
                   SwitchListTile(
                     value: ridersContinue,
