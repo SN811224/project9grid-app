@@ -1,10 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <application
-        android:label="推薦互動程式"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false"
+        android:label="客戶名單總表"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
-            android:name=".MainActivity"
+            android:name="io.github.sn811224.customergrid.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""

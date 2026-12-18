@@ -43,6 +43,14 @@ jobs:
           path: iOS-simulator.zip
           if-no-files-found: error
           retention-days: 14
+      - name: Launch on iPhone and iPad simulators
+        run: bash tool/check_simulators.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iOS-screens
+          path: screenshots/
+          retention-days: 14
   checks:
     name: Flutter and Android
     runs-on: ubuntu-latest

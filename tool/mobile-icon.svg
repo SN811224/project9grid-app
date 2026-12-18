@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="ink" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#153757"/><stop offset=".56" stop-color="#12526A"/><stop offset="1" stop-color="#047D78"/>
+    </linearGradient>
+    <linearGradient id="pearl" x1=".35" y1="0" x2=".65" y2="1">
+      <stop stop-color="#FAFFFE"/><stop offset="1" stop-color="#90F5D7"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ink)" d="M0 0h1024v1024H0z"/>
+  <g fill="#9DF2DA">
+    <rect x="164" y="164" width="186" height="186" rx="52" opacity=".57"/>
+    <rect x="419" y="164" width="186" height="110" rx="42" opacity=".87"/>
+    <rect x="674" y="164" width="186" height="186" rx="52"/>
+    <rect x="164" y="419" width="110" height="186" rx="42" opacity=".8"/>
+    <rect x="750" y="419" width="110" height="186" rx="42" opacity=".8"/>
+    <path opacity=".45" d="M208 674h55a332 332 0 0 0-54 184 54 54 0 0 1-45-53v-87q0-44 44-44m608 0h-55a332 332 0 0 1 54 184 54 54 0 0 0 45-53v-87q0-44-44-44"/>
+  </g>
+  <circle cx="512" cy="455" r="121" fill="white"/>
+  <path d="M512 632c-133 0-234 98-234 195 0 23 17 34 42 34h384c25 0 42-11 42-34 0-97-101-195-234-195Z" fill="url(#pearl)"/>
+</svg>
