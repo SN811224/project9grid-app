@@ -272,7 +272,7 @@ class _CustomersPageState extends State<CustomersPage>
                                     ),
                                   ],
                                 ),
-                                subtitle: Text([textOf(row['phone']),contactsIndex.note(row)].where((v)=>v.isNotEmpty).join('  ·  ')),
+                                subtitle: Text(textOf(row['phone'])),
                                 trailing: PopupMenuButton<String>(
                                   onSelected: (value) async {
                                     if (value == 'edit') {
@@ -324,7 +324,6 @@ class CustomerDetailPage extends StatefulWidget {
 
 class _CustomerDetailPageState extends State<CustomerDetailPage> {
   final repo = Repo();
-  List<Map<String, dynamic>> contacts = [];
   List<Map<String, dynamic>> policies = [];
   List<Map<String, dynamic>> policyRiders = [];
   List<Map<String, dynamic>> logs = [];
@@ -345,76 +344,103 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
     'occupation_class':'職業等級','occupation':'原職業紀錄','notes':'備註',
   };
 
-  Future<void> editProfile() async {
-    final draft=Map<String,dynamic>.of(detailCustomer);
-    final keys=labels.keys.toList();
-    final form=GlobalKey<FormState>();
-    String? problem;
-    bool saving=false;
-    await showDialog<void>(
-      context:context,barrierDismissible:false,
-      builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
-        Future<void> save() async {
-          if(saving || !form.currentState!.validate())return;
-          final changes=<String,dynamic>{
-            for(final k in keys)if(draft[k]!=detailCustomer[k])k:draft[k],
-          };
-          if(changes.isEmpty){Navigator.pop(ctx);return;}
-          refresh((){saving=true;problem=null;});
-          try{
-            final updated=await repo.client.from('customers').update(changes)
-              .eq('user_id',repo.uid).eq('id',customerId).select(changes.keys.join(',')).single();
-            Repo.changes++;
-            if(mounted)setState(()=>detailCustomer.addAll(updated));
-            if(ctx.mounted)Navigator.pop(ctx);
-          }catch(_){
-            if(ctx.mounted)refresh((){saving=false;problem='儲存失敗，請檢查連線後再試';});
-          }
-        }
-        Widget input(String k){
-          if(k=='occupation_class')return occupationClassField(
-            (draft[k] as int?)??0,(v)=>refresh(()=>draft[k]=v==0?null:v));
-          if(k=='rating_sex')return DropdownButtonFormField<String>(
-            initialValue:textOf(draft[k]),
-            decoration:const InputDecoration(labelText:'計費性別',border:OutlineInputBorder()),
-            items:[for(final v in ['','男','女'])DropdownMenuItem(value:v,child:Text(v.isEmpty?'未設定':v))],
-            onChanged:(v)=>draft[k]=v==''?null:v,
-          );
-          return TextFormField(
-            initialValue:textOf(detailCustomer[k]),
-            keyboardType:k=='phone'?TextInputType.phone:k=='notes'?TextInputType.multiline:TextInputType.text,
-            maxLines:k=='notes'?4:1,
-            decoration:InputDecoration(labelText:labels[k],border:const OutlineInputBorder(),
-              helperText:k=='birthday'?'民國或西元，例如 81-12-24':null),
-            validator:(v){
-              final value=(v??'').trim();
-              if(k=='name' && value.isEmpty)return '請輸入姓名';
-              if(k=='phone' && !isValidPhoneInput(value))return '手機格式不正確';
-              if(k=='birthday' && normalizeBirthdayInput(value)=='__INVALID__')return '請確認生日格式';
-              return null;
-            },
-            onChanged:(v)=>draft[k]=k=='birthday'?normalizeBirthdayInput(v.trim()):blank(v.trim()),
-          );
-        }
-        return PopScope(canPop:!saving,child:AlertDialog(
-          scrollable:true,
-          title:Row(children:[
-            const Expanded(child:Text('編輯客戶資料')),
-            IconButton(tooltip:'關閉',onPressed:saving?null:()=>Navigator.pop(ctx),icon:const Icon(Icons.close)),
-          ]),
-          content:SizedBox(width:420,child:AbsorbPointer(absorbing:saving,child:Form(key:form,
-            child:Column(mainAxisSize:MainAxisSize.min,children:[
-              for(final k in keys)Padding(padding:const EdgeInsets.only(top:12,bottom:4),child:input(k)),
-              if(problem!=null)Text(problem!,style:const TextStyle(color:Colors.red)),
-            ])))),
-          actions:[
-            TextButton(onPressed:saving?null:()=>Navigator.pop(ctx),child:const Text('取消')),
-            FilledButton(onPressed:saving?null:save,child:Text(saving?'儲存中…':'儲存')),
-          ],
-        ));
-      }),
+  late Map<String,dynamic> draft = Map.of(detailCustomer);
+  var profileForm = GlobalKey<FormState>();
+  bool expanded = false;
+  bool saving = false;
+  String? problem;
+
+  void closeProfile() {
+    setState(() {
+      expanded = false;
+      profileForm = GlobalKey<FormState>();
+      saving = false;
+      problem = null;
+      draft = Map.of(detailCustomer);
+    });
+  }
+
+  Future<void> saveProfile() async {
+    if (saving || !profileForm.currentState!.validate()) return;
+    final changes = <String,dynamic>{
+      for (final k in labels.keys) if (draft[k] != detailCustomer[k]) k: draft[k],
+    };
+    if (changes.isEmpty) {
+      closeProfile();
+      return;
+    }
+    setState(() { saving = true; problem = null; });
+    try {
+      final updated = await repo.client.from('customers').update(changes)
+          .eq('user_id',repo.uid).eq('id',customerId).select(changes.keys.join(',')).single();
+      Repo.changes++;
+      if (!mounted) return;
+      detailCustomer.addAll(updated);
+      closeProfile();
+      snack(context,'基本資料已儲存');
+    } catch (_) {
+      if (mounted) setState(() { saving = false; problem = '儲存失敗，請檢查連線後再試'; });
+    }
+  }
+
+  Widget input(String k){
+    if(k=='occupation_class')return occupationClassField(
+      (draft[k] as int?)??0,(v)=>setState(()=>draft[k]=v==0?null:v));
+    if(k=='rating_sex')return DropdownButtonFormField<String>(
+      initialValue:textOf(draft[k]),
+      decoration:const InputDecoration(labelText:'計費性別',border:OutlineInputBorder()),
+      items:[for(final v in ['','男','女'])DropdownMenuItem(value:v,child:Text(v.isEmpty?'未設定':v))],
+      onChanged:(v)=>draft[k]=v==''?null:v,
+    );
+    return TextFormField(
+      initialValue:textOf(draft[k]),
+      keyboardType:k=='phone'?TextInputType.phone:k=='notes'?TextInputType.multiline:TextInputType.text,
+      maxLines:k=='notes'?4:1,
+      decoration:InputDecoration(labelText:labels[k],border:const OutlineInputBorder(),
+        helperText:k=='birthday'?'民國或西元，例如 81-12-24':null),
+      validator:(v){
+        final value=(v??'').trim();
+        if(k=='name' && value.isEmpty)return '請輸入姓名';
+        if(k=='phone' && !isValidPhoneInput(value))return '手機格式不正確';
+        if(k=='birthday' && normalizeBirthdayInput(value)=='__INVALID__')return '請確認生日格式';
+        return null;
+      },
+      onChanged:(v)=>draft[k]=k=='birthday'?normalizeBirthdayInput(v.trim()):blank(v.trim()),
     );
   }
+
+  Widget profileCard() => Card(
+    child: Column(children: [
+      ListTile(
+        leading: const Icon(Icons.person_outline),
+        title: const Text('基本資料',style: TextStyle(fontWeight:FontWeight.w900)),
+        trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+        onTap: saving ? null : () => setState(() => expanded = !expanded),
+      ),
+      Offstage(
+        offstage: !expanded,
+        child: ExcludeFocus(
+          excluding: !expanded || saving,
+          child: AbsorbPointer(
+            absorbing: saving,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16,0,16,12),
+              child: Form(key:profileForm,child:Column(children:[
+                for (final k in labels.keys)
+                  Padding(padding:const EdgeInsets.only(top:12,bottom:4),child:input(k)),
+                if(problem!=null) Text(problem!,style:const TextStyle(color:Colors.red)),
+                Row(mainAxisAlignment:MainAxisAlignment.end,children:[
+                  TextButton(onPressed:saving?null:closeProfile,child:const Text('取消')),
+                  const SizedBox(width:12),
+                  FilledButton(onPressed:saving?null:saveProfile,child:Text(saving?'儲存中…':'儲存')),
+                ]),
+              ])),
+            ),
+          ),
+        ),
+      ),
+    ]),
+  );
 
   int detailRevision=0;
   bool detailReady=false;
@@ -440,14 +466,13 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
     final request=++detailRevision;
     try {
       final data=await Future.wait<List<Map<String,dynamic>>>([
-        repo.client.from('contacts').select('name,category,status').eq('user_id',repo.uid).eq('customer_id',customerId),
         repo.customerPolicies(customerId),repo.followLogs(customerId),history(),
       ]);
       if(!mounted || request!=detailRevision)return;
-      final riders=data[1].expand((p)=>(p['policy_riders'] as List).cast<Map<String,dynamic>>()).toList();
-      final sums=totals(data[1],riders);
+      final riders=data[0].expand((p)=>(p['policy_riders'] as List).cast<Map<String,dynamic>>()).toList();
+      final sums=totals(data[0],riders);
       setState((){
-        contacts=data[0];policies=data[1].where((p)=>textOf(p['insurer']).contains('安聯')).toList();policyRiders=riders;logs=data[2];engagementHistory=data[3];
+        policies=data[0].where((p)=>textOf(p['insurer']).contains('安聯')).toList();policyRiders=riders;logs=data[1];engagementHistory=data[2];
         syncedAnnualPremiumTwd=sums.$1;syncedLumpSumTwd=sums.$2;
         detailReady=true;detailError=null;
       });
@@ -823,15 +848,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
               Text('躉繳  ${formatPremiumTwd(syncedLumpSumTwd)}',style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
             ])),
             customerLightCard(),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.person_outline),
-                title: const Text('基本資料',
-                    style: TextStyle(fontWeight: FontWeight.w900)),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: editProfile,
-              ),
-            ),
+            profileCard(),
             Card(
               child: ListTile(
                 leading: const Icon(Icons.account_tree_outlined),
@@ -846,17 +863,6 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
                 ),
               ),
             ),
-            sectionTitle('九宮格人脈 ${contacts.length} 人'),
-            ...contacts.take(5).map(
-                  (e) => Card(
-                    child: ListTile(
-                      title: Text(textOf(e['name'])),
-                      subtitle: Text(
-                        '${textOf(e['category'])}・${textOf(e['status'])}',
-                      ),
-                    ),
-                  ),
-                ),
             Row(
               children: [
                 Expanded(
