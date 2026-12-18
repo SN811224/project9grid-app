@@ -83,12 +83,9 @@ class _CustomersPageState extends State<CustomersPage>
   Future<void> edit([Map<String, dynamic>? row]) async {
     final name = TextEditingController(text: textOf(row?['name']));
     final phone = TextEditingController(text: textOf(row?['phone']));
-    final lineId = TextEditingController(text: textOf(row?['line_id']));
     final birthday = TextEditingController(text: textOf(row?['birthday']));
     String sex=textOf(row?['rating_sex']);
     int jobClass = (row?['occupation_class'] as int?) ?? 0;
-    final company = TextEditingController(text: textOf(row?['company']));
-    final family = TextEditingController(text: textOf(row?['family_status']));
     final premium = TextEditingController(text: textOf(row?['annual_premium']));
     final notes = TextEditingController(text: textOf(row?['notes']));
     final saved = await showModalBottomSheet<bool>(
@@ -113,12 +110,9 @@ class _CustomersPageState extends State<CustomersPage>
                     () => [
                       name.text,
                       phone.text,
-                      lineId.text,
                       birthday.text,
                       sex,
                       if(jobClass!=0) jobClass.toString(),
-                      company.text,
-                      family.text,
                       premium.text,
                       notes.text,
                     ].any((e) => e.trim().isNotEmpty),
@@ -135,7 +129,6 @@ class _CustomersPageState extends State<CustomersPage>
                 field(name, '姓名 *'),
                 field(phone, '手機'),
                 PhoneNotice(phone,contactsIndex,row?['id']),
-                field(lineId, 'LINE ID'),
                 field(birthday, '生日（民國YYY-MM-DD）'),
                 DropdownButtonFormField<String>(initialValue:sex,
                   decoration:const InputDecoration(labelText:'保險計費性別',border:OutlineInputBorder()),
@@ -143,8 +136,6 @@ class _CustomersPageState extends State<CustomersPage>
                   onChanged:(v)=>setSheetState(()=>sex=v??'')),
                 const SizedBox(height:12),
                 occupationClassField(jobClass,(value)=>setSheetState(()=>jobClass=value)),
-                field(company, '公司'),
-                field(family, '家庭狀況'),
                 field(
                   premium,
                   '手動年繳備註（不列入保單加總）',
@@ -201,12 +192,9 @@ class _CustomersPageState extends State<CustomersPage>
     final values = {
       'name': name.text.trim(),
       'phone': blank(phone.text),
-      'line_id': blank(lineId.text),
       'birthday': normalizedBirthday,
       'rating_sex':blank(sex),
       'occupation_class': jobClass==0 ? null : jobClass,
-      'company': blank(company.text),
-      'family_status': blank(family.text),
       'annual_premium': double.tryParse(premium.text) ?? 0,
       'notes': blank(notes.text),
       'closed_date': row?['closed_date'] ??
@@ -348,6 +336,60 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
   void initState() {
     super.initState();
     load();
+  }
+
+  late final Map<String,dynamic> detailCustomer = Map.of(widget.customer);
+
+  Future<void> editPhone() async {
+    final original=textOf(detailCustomer['phone']);
+    String phone=original;
+    String? problem;
+    bool saving=false;
+    await showDialog<void>(
+      context:context,barrierDismissible:false,
+      builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
+        Future<void> savePhone() async {
+          if(saving)return;
+          final value=phone.trim();
+          if(value==original){
+            Navigator.pop(ctx);
+            return;
+          }
+          if(!isValidPhoneInput(value)){
+            refresh(()=>problem='手機格式不正確，請重新輸入');
+            return;
+          }
+          refresh((){saving=true;problem=null;});
+          try{
+            final updated=await repo.client.from('customers')
+                .update({'phone':blank(value)}).eq('user_id',repo.uid)
+                .eq('id',customerId).select('phone').single();
+            Repo.changes++;
+            if(mounted)setState(()=>detailCustomer['phone']=updated['phone']);
+            if(ctx.mounted)Navigator.pop(ctx);
+          }catch(_){
+            if(ctx.mounted)refresh((){saving=false;problem='儲存失敗，請檢查連線後再試';});
+          }
+        }
+        return PopScope(canPop:!saving,child:AlertDialog(
+          title:Row(children:[
+            const Expanded(child:Text('修改手機號碼')),
+            IconButton(tooltip:'關閉',onPressed:saving?null:()=>Navigator.pop(ctx),icon:const Icon(Icons.close)),
+          ]),
+          content:TextFormField(
+            initialValue:original,autofocus:true,enabled:!saving,
+            keyboardType:TextInputType.phone,
+            decoration:InputDecoration(labelText:'手機',errorText:problem,errorMaxLines:2),
+            onChanged:(v){phone=v;if(problem!=null)refresh(()=>problem=null);},
+            onFieldSubmitted:(_)=>savePhone(),
+          ),
+          actions:[
+            TextButton(onPressed:saving?null:()=>Navigator.pop(ctx),child:const Text('取消')),
+            FilledButton(onPressed:saving?null:savePhone,child:Text(saving?'儲存中…':'儲存')),
+          ],
+        ));
+      }),
+    );
   }
 
   int detailRevision=0;
@@ -691,7 +733,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
   }
 
   Future<void> copyToRecruitment() async {
-    final c = widget.customer;
+    final c = detailCustomer;
     try {
       final existing = (await repo.list('recruitments'))
           .where((e) => textOf(e['source_customer_id']) == customerId)
@@ -722,7 +764,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.customer;
+    final c = detailCustomer;
     return Scaffold(
       appBar: AppBar(
         title: Text(textOf(c['name'])),
@@ -754,7 +796,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
               const SizedBox(height:8),
               if(policyRiders.any(needsRate))const Text('部分附約費率待確認，暫用上次儲存值'),
               Text('年繳  ${formatPremiumTwd(syncedAnnualPremiumTwd)}',style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
-              Text('躉繳  ${formatPremiumTwd(syncedLumpSumTwd)}',style:const TextStyle(fontSize:17)),
+              Text('躉繳  ${formatPremiumTwd(syncedLumpSumTwd)}',style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
             ])),
             customerLightCard(),
             Card(
@@ -765,14 +807,18 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
                 padding: const EdgeInsets.all(18),
                 child: Column(
                   children: [
-                    infoRow('手機', textOf(c['phone'])),
-                    infoRow('LINE', textOf(c['line_id'])),
+                    InkWell(
+                      onTap:editPhone,borderRadius:BorderRadius.circular(12),
+                      child:ConstrainedBox(constraints:const BoxConstraints(minHeight:48),
+                        child:Row(children:[
+                          Expanded(child:infoRow('手機',textOf(c['phone']).isEmpty?'點選新增':textOf(c['phone']))),
+                          const Icon(Icons.edit_outlined,size:20,color:Color(0xff00786d)),
+                        ])),
+                    ),
                     infoRow('生日', formatRocBirthday(c['birthday'])),
                     if(c['rating_sex']!=null)infoRow('計費性別',textOf(c['rating_sex'])),
                     infoRow('職業等級',c['occupation_class']==null?'未設定':'第 ${c['occupation_class']} 類'),
                     if(textOf(c['occupation']).isNotEmpty)infoRow('原職業紀錄',textOf(c['occupation'])),
-                    infoRow('公司', textOf(c['company'])),
-                    infoRow('家庭', textOf(c['family_status'])),
                     infoRow('備註', textOf(c['notes'])),
                   ],
                 ),

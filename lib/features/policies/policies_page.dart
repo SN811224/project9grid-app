@@ -660,7 +660,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                         if(rows.expand((r)=>attached(r)).any((r)=>r['pricing_spec']!=null))const Text('含按已輸入費率試算的附約，請以繳費通知為準'),
                         const SizedBox(height:8),
                         Text('年繳  NTD ${moneyText(sum.$1)}',style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
-                        Text('躉繳  NTD ${moneyText(sum.$2)}',style:const TextStyle(fontSize:17)),
+                        Text('躉繳  NTD ${moneyText(sum.$2)}',style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
                       ]));
                       final row=rows[index-1];
                       final f=frequencyOf(row),code=textOf(row['currency_code']).isEmpty?'TWD':textOf(row['currency_code']);
