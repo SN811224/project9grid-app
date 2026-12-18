@@ -318,7 +318,10 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
   Widget familyCard(
     FamilyGiftSummary family,
   ) {
+    final palette=GiftPalette.of(family.tierName);
     return Card(
+      color:palette.tint,
+      shape:palette.border,
       margin: const EdgeInsets.only(bottom: 14),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -337,23 +340,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
                     ),
                   ),
                 ),
-                if(family.tierName==BlackDiamond.name)const DiamondBadge() else
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(99),
-                    color: Theme.of(context).colorScheme.primaryContainer,
-                  ),
-                  child: Text(
-                    family.tierName,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
+                GiftBadge(family.tierName),
                 const SizedBox(width: 2),
                 IconButton(
                   tooltip: '修改家庭',
@@ -488,7 +475,10 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
                           itemBuilder: (context, index) {
                             final family = families[index];
 
+                            final palette=GiftPalette.of(family.tierName);
                             return Card(
+                              color:palette.tint,
+                              shape:palette.border,
                               child: ListTile(
                                 contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 18,
@@ -504,23 +494,7 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
                                         ),
                                       ),
                                     ),
-                                    if(family.tierName==BlackDiamond.name)const DiamondBadge() else
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFE4EBFF),
-                                        borderRadius: BorderRadius.circular(16),
-                                      ),
-                                      child: Text(
-                                        family.tierName,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
+                                    GiftBadge(family.tierName),
                                   ],
                                 ),
                                 subtitle: Padding(
@@ -553,37 +527,37 @@ class _GiftManagementPageState extends State<GiftManagementPage> {
 
   Widget tierCard(int i) {
     final name = tierNames[i];
+    final palette = GiftPalette.of(name);
     final diamond = name == BlackDiamond.name;
     final count = families.where((f) => f.tierName == name).length;
     final thresholds = Preferences.values;
     final hint = i == 0 ? '未達金級' :
         '年繳達 ${currency.format(thresholds[5+i])} 元\n或躉繳達 ${currency.format(thresholds[8+i])} 元';
     final tile = ListTile(
-      title: diamond ? const Row(children:[
-        Icon(Icons.diamond_outlined,color:BlackDiamond.champagne,size:21),
-        SizedBox(width:6),
-        Flexible(child:Text(BlackDiamond.name,style:TextStyle(color:BlackDiamond.champagne,
+      title: Row(children:[
+        Icon(palette.icon,color:palette.ink,size:21),
+        const SizedBox(width:6),
+        Flexible(child:Text(name,style:TextStyle(color:palette.ink,
           fontWeight:FontWeight.w800,letterSpacing:.8))),
-      ]) : Text(name,style:const TextStyle(fontWeight:FontWeight.w800,color:ink)),
+      ]),
       subtitle: Text(hint,style:TextStyle(height:1.45,
-        color:diamond ? BlackDiamond.text : null)),
+        color:diamond ? BlackDiamond.text : palette.ink)),
       isThreeLine:i>0,
       trailing: Row(mainAxisSize:MainAxisSize.min,children:[
         Text(loading?'…':'$count 戶',style:TextStyle(fontSize:16,fontWeight:FontWeight.w800,
-          color:diamond ? BlackDiamond.champagne : teal)),
-        Icon(Icons.chevron_right_rounded,color:diamond ? BlackDiamond.champagne : teal,size:20),
+          color:palette.ink)),
+        Icon(Icons.chevron_right_rounded,color:palette.ink,size:20),
       ]),
       onTap:() async {
         await Navigator.push(context,MaterialPageRoute(builder:(_)=>CustomerGiftPage(initialTier:name)));
         if(mounted)await load();
       },
     );
-    if(!diamond)return Card(child:tile);
     return Card(
       clipBehavior:Clip.antiAlias,
-      color:BlackDiamond.charcoal,
-      shape:BlackDiamond.cardShape,
-      child:Ink(decoration:const BoxDecoration(gradient:BlackDiamond.surface),
+      color:palette.surface,
+      shape:palette.border,
+      child:Ink(decoration:BoxDecoration(gradient:palette.gradient),
         child:tile),
     );
   }

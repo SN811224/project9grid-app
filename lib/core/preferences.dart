@@ -107,7 +107,7 @@ class _SettingsPageState extends State<SettingsPage> {
     onChanged:(_)=>setState(()=>error=null),decoration:InputDecoration(labelText:label,isDense:true));
   Widget group(String title,Widget child)=>Card(margin:const EdgeInsets.only(bottom:12),
     child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      if(title==BlackDiamond.name)const DiamondBadge() else Text(title,style:const TextStyle(fontSize:17,fontWeight:FontWeight.w800,color:ink)),const SizedBox(height:16),child])));
+      if(GiftPalette.byName.containsKey(title))GiftBadge(title) else Text(title,style:const TextStyle(fontSize:17,fontWeight:FontWeight.w800,color:ink)),const SizedBox(height:16),child])));
   @override
   Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:const Text('設定'),actions:[TextButton(onPressed:busy?null:()=>setState((){

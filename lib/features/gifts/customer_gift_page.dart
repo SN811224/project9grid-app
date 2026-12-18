@@ -196,26 +196,6 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     }
   }
 
-  Widget tierBadge(String tier) {
-    if(tier==BlackDiamond.name)return const DiamondBadge();
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 6,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE4EBFF),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Text(
-        tier,
-        style: const TextStyle(
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-
   Widget progressSummary() {
     final total = families.length;
     final done = deliveredCount;
@@ -230,7 +210,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
       for(final tier in tierNames.reversed)
         Padding(padding:const EdgeInsets.symmetric(vertical:4),child:OverflowBar(
           alignment:MainAxisAlignment.spaceBetween,spacing:8,overflowSpacing:4,children:[
-          if(tier==BlackDiamond.name)const DiamondBadge() else Text(tier),
+          GiftBadge(tier),
           Text('已送 ${families.where((f)=>f.tierName==tier && delivered(f.familyId)).length} / ${families.where((f)=>f.tierName==tier).length} 戶'),
         ]))
     ]));
@@ -238,11 +218,14 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
 
   Widget deliveryCard(FamilyGiftSummary family) {
     final isDelivered = delivered(family.familyId);
+    final palette=GiftPalette.of(family.tierName);
 
     return Card(
-      shape:family.tierName==BlackDiamond.name?BlackDiamond.cardShape:null,
+      shape:palette.border, color:palette.tint,
       margin: const EdgeInsets.only(bottom: 12),
       child: CheckboxListTile(
+        activeColor:palette.accent,
+        checkColor:palette.onAccent,
         value: isDelivered,
         onChanged: (value) {
           if (value == null) return;
@@ -265,7 +248,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                 ),
               ),
             ),
-            tierBadge(family.tierName),
+            GiftBadge(family.tierName),
           ],
         ),
         subtitle: Padding(
@@ -524,10 +507,11 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
   }
 
   Widget familyCard(FamilyGiftSummary family) {
+    final palette=GiftPalette.of(family.tierName);
     return InkWell(
         onTap: () => openFamilyEditor(family: family),
         child: Card(
-          shape:family.tierName==BlackDiamond.name?BlackDiamond.cardShape:null,
+          shape:palette.border, color:palette.tint,
           margin: const EdgeInsets.only(bottom: 12),
           child: Padding(
             padding: const EdgeInsets.all(18),
@@ -545,7 +529,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                         ),
                       ),
                     ),
-                    tierBadge(family.tierName),
+                    GiftBadge(family.tierName),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -617,21 +601,21 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: filters.map((filter) {
-                  final diamond=filter==BlackDiamond.name;
+                  final palette=GiftPalette.byName[filter];
                   final selected=selectedFilter==filter;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
                       label: Text(filter),
                       selected: selected,
-                      avatar:diamond?Icon(Icons.diamond_outlined,size:18,
-                        color:selected?BlackDiamond.champagne:BlackDiamond.charcoal):null,
-                      showCheckmark:diamond?false:null,
-                      backgroundColor:diamond?const Color(0xFFFFF8E9):null,
-                      selectedColor:diamond?BlackDiamond.charcoal:null,
-                      side:diamond?const BorderSide(color:BlackDiamond.edge):null,
-                      labelStyle:diamond?TextStyle(fontWeight:FontWeight.w800,
-                        color:selected?BlackDiamond.champagne:BlackDiamond.charcoal):null,
+                      avatar:palette==null?null:Icon(selected?Icons.check_rounded:palette.icon,
+                        size:18,color:selected?palette.onAccent:palette.ink),
+                      showCheckmark:palette==null?null:false,
+                      backgroundColor:palette?.surface,
+                      selectedColor:palette?.accent,
+                      side:palette==null?null:BorderSide(color:palette.edge,width:selected?2:1),
+                      labelStyle:palette==null?null:TextStyle(fontWeight:FontWeight.w800,
+                        color:selected?palette.onAccent:palette.ink),
                       onSelected: (_) {
                         setState(() {
                           selectedFilter = filter;

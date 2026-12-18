@@ -177,7 +177,7 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
         : (person['status']?.toString() ?? '經營中');
 
     if (label.isEmpty) return const SizedBox.shrink();
-    if(isCustomer && label==BlackDiamond.name)return const DiamondBadge();
+    if(isCustomer && GiftPalette.byName.containsKey(label))return GiftBadge(label);
     final color=colors[label]??ink;
 
     return Container(
