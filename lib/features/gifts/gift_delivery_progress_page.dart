@@ -315,12 +315,6 @@ class _GiftDeliveryProgressPageState extends State<GiftDeliveryProgressPage> {
                         statusBadge(person),
                       ],
                     ),
-                    subtitle: isDelivered
-                        ? const Padding(
-                            padding: EdgeInsets.only(top: 6),
-                            child: Text('已完成送禮'),
-                          )
-                        : null,
                   ),
                 );
               })),
