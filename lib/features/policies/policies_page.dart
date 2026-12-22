@@ -268,7 +268,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
     Future<void> save(BuildContext context,StateSetter redraw,{bool preview=false}) async {
       if(busy)return;
       final rate=currencyCode=='TWD'?1.0:moneyInput(exchangeRate.text);
-      double? amount=moneyInput(premium.text);
+      double? calculatedAmount=moneyInput(premium.text);
       void warn(String msg)=>redraw((){busy=false;error=msg;});
       final term=int.tryParse(years.text.trim());
       if(frequency!='躉繳'&&years.text.trim().isNotEmpty&&(term==null||term<1||term>150)){warn('請核對主約繳費年期');return;}
@@ -279,7 +279,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
       if(automatic()){
         redraw((){busy=true;error=null;});
         try{
-          amount=await mainAmount();
+          calculatedAmount=await mainAmount();
         }on FormatException catch(e){
           if(context.mounted)warn(e.message);
           return;
@@ -289,6 +289,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
         }
         if(!context.mounted)return;
       }
+      final amount=calculatedAmount;
       if(amount==null || (coverage.text.trim().isNotEmpty && moneyInput(coverage.text)==null)){warn('請檢查主約保費及保額，金額不可為負數');return;}
       redraw((){busy=true;error=null;});
       late List<Map<String,dynamic>?> specs;
