@@ -227,13 +227,48 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
       }
     }
 
+    bool autoMain=row==null;
+    String mainCode(){
+      if(currencyCode!='TWD'||frequency=='躉繳')return '';
+      final name=product.text.trim().toUpperCase().replaceAll('（','(').replaceAll('）',')');
+      for(final code in ['NH10','ND10','WDL']){
+        final title=agencyMain[code]!;
+        for(final alias in [code,if(code!='WDL') '${code}0']){
+          if(name==title||name==alias||name=='$title($alias)')return code;
+        }
+      }
+      return '';
+    }
+    bool automatic()=>autoMain&&mainCode().isNotEmpty;
+    Future<double> mainAmount() async {
+      final code=mainCode();
+      final cover=moneyInput(coverage.text);
+      if(cover==null||cover<=0)throw const FormatException('請輸入主約保額（元）');
+      final start=policyDate(effective.text);
+      if(start==null)throw const FormatException('請先填寫生效日');
+      final age=issueAge(quote.insuredBirth.text,start);
+      final sex=quote.insuredSex;
+      final freq=frequency;
+      final term=int.tryParse(years.text.trim());
+      if(term==null||!(code=='WDL'?[10,15,20]:[10]).contains(term)){
+        throw FormatException(code=='WDL'?'請填寫 10、15 或 20 年期':'請確認為 10 年期並填寫年期');
+      }
+      if(!quote.cache.containsKey(code)){
+        final data=await repo.client.from('agency_rate_books').select('code,snapshot,sheets')
+          .eq('owner_id',repo.uid).eq('code',code).order('snapshot',ascending:false).limit(1);
+        if(data.isEmpty)throw const FormatException('找不到主約費率，請改為手動輸入');
+        quote.cache[code]=data.first;
+      }
+      return periodAmount(fromBook(quote.cache[code]!,code,age,sex,0,term,cover,false),freq);
+    }
+
     String? policyId=row?['id']?.toString();
     bool busy=false;
     String? error;
     Future<void> save(BuildContext context,StateSetter redraw,{bool preview=false}) async {
       if(busy)return;
       final rate=currencyCode=='TWD'?1.0:moneyInput(exchangeRate.text);
-      final amount=moneyInput(premium.text);
+      double? amount=moneyInput(premium.text);
       void warn(String msg)=>redraw((){busy=false;error=msg;});
       final term=int.tryParse(years.text.trim());
       if(frequency!='躉繳'&&years.text.trim().isNotEmpty&&(term==null||term<1||term>150)){warn('請核對主約繳費年期');return;}
@@ -241,6 +276,19 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
       if((effective.text.trim().isNotEmpty&&start==null)||(maturity.text.trim().isNotEmpty&&end==null)||(start!=null&&end!=null&&!end.isAfter(start))){warn('請核對生效日及滿期日');return;}
       if(product.text.trim().isEmpty){warn('請填寫商品名稱');return;}
       if(rate==null || rate<=0 || (currencyCode=='USD' && rate<=1)){warn('請填寫每 1 $currencyCode 可換得的新台幣金額');return;}
+      if(automatic()){
+        redraw((){busy=true;error=null;});
+        try{
+          amount=await mainAmount();
+        }on FormatException catch(e){
+          if(context.mounted)warn(e.message);
+          return;
+        }catch(_){
+          if(context.mounted)warn('無法讀取主約費率，請確認連線或手動輸入');
+          return;
+        }
+        if(!context.mounted)return;
+      }
       if(amount==null || (coverage.text.trim().isNotEmpty && moneyInput(coverage.text)==null)){warn('請檢查主約保費及保額，金額不可為負數');return;}
       redraw((){busy=true;error=null;});
       late List<Map<String,dynamic>?> specs;
@@ -475,6 +523,23 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                     },
                   ),
                   const SizedBox(height: 12),
+                  field(coverage, '主約保額（$currencyCode）', keyboardType: const TextInputType.numberWithOptions(decimal:true)),
+                  field(effective, '生效日（YYYY-MM-DD）'),
+                  if(frequency!='躉繳') field(years,'主約繳費年期（年）',keyboardType:TextInputType.number),
+                  ListenableBuilder(listenable:Listenable.merge([product,coverage,effective,years,quote.insuredBirth]),
+                    builder:(_,__)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                      if(mainCode().isNotEmpty)...[
+                        SwitchListTile(contentPadding:EdgeInsets.zero,value:autoMain,
+                          title:const Text('按投保年齡試算主約保費'),
+                          subtitle:const Text('新契約標準費率，折扣、加費或續保請核對實繳金額'),
+                          onChanged:(v)=>setSheet(()=>autoMain=v)),
+                        _LivePremium(calculate:()async{
+                          final price=await mainAmount();
+                          return '預估$frequency保費  $currencyCode ${moneyText(price)}${automatic()?'':'（僅供比對）'}';
+                        }),
+                      ]else if(product.text.trim().isNotEmpty)
+                        const Text('此商品或繳別請依保單輸入實際保費。'),
+                      if(!automatic())...[
                   field(premium, '${premiumLabel(frequency)}（$currencyCode）',
                       keyboardType: const TextInputType.numberWithOptions(decimal:true)),
                   AnimatedBuilder(animation:Listenable.merge([premium,exchangeRate]),builder:(_,child){
@@ -484,9 +549,8 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                       Text(rate<=0 || (currencyCode=='USD' && rate<=1)?'請先輸入匯率':
                       '主約${n==0?'躉繳':'年繳換算'}  NTD ${moneyText(numOf(premium.text)*rate*(n==0?1:n))}')));
                   }),
-                  field(coverage, '主約保額（$currencyCode）', keyboardType: const TextInputType.numberWithOptions(decimal:true)),
-                  field(effective, '生效日（YYYY-MM-DD）'),
-                  if(frequency!='躉繳') field(years,'主約繳費年期（年，供提醒用）',keyboardType:TextInputType.number),
+                      ],
+                    ])),
                   field(maturity, '主約滿期日（YYYY-MM-DD）'),
                   SwitchListTile(
                     value: ridersContinue,
@@ -550,14 +614,14 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                               ListenableBuilder(
                                 listenable:Listenable.merge([
                                   effective,years,quote.insuredBirth,
-                                  if(isWaiver)...[premium,quote.ownerBirth,quote.annualBase],
+                                  if(isWaiver)...[product,coverage,premium,quote.ownerBirth,quote.annualBase],
                                   for(final form in (isWaiver?riderForms:[r]))
                                     ...form.values.whereType<TextEditingController>(),
                                 ]),
                                 builder:(_,__)=>_LivePremium(calculate:() async {
                                   final cover=moneyInput(val(r,'coverage'));
                                   if(!isWaiver && (cover==null || cover<=0))return '輸入保額後顯示$rf保費';
-                                  final main=moneyInput(premium.text);
+                                  final main=isWaiver&&automatic()?await mainAmount():moneyInput(premium.text);
                                   if(isWaiver && main==null)return '請先填寫主約保費';
                                   final forms=isWaiver?List.of(riderForms):[r];
                                   final specs=await quote.generate(forms,currencyCode,frequency,main??0.0,effective.text,
@@ -567,6 +631,16 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                                   final result=quoteRider(spec,cover??0.0);
                                   final price=result.price;
                                   if(price==null)return result.label;
+                                  if(spec['mode']=='book'){
+                                    final prices=spec['prices'] as List;
+                                    final y=elapsedYears(rateDate(spec['start'])!,taiwanToday());
+                                    if(y>=prices.length)return result.label;
+                                    final i=y<0?0:y;
+                                    final next=i+1<prices.length?moneyInput(prices[i+1]):null;
+                                    final tag=spec['estimate']==true?'案例推估':'標準試算';
+                                    return '$tag · 第 ${i+1} 年 $rf $currencyCode ${moneyText(numOf(prices[i]))}'
+                                      '${next==null?'':'\n次年 $rf $currencyCode ${moneyText(next)}'}';
+                                  }
                                   return '預估$rf保費   $currencyCode ${moneyText(price)}';
                                 }),
                               ),
@@ -606,7 +680,7 @@ class _CustomerPoliciesPageState extends State<CustomerPoliciesPage> {
                           'cardKey': key,
                               'name': TextEditingController(),
                               'coverage': TextEditingController(),
-                              'frequency': '年繳',
+                              'frequency': frequency=='躉繳'?'年繳':frequency,
                               'premium': TextEditingController(),
                               'paymentTerm': TextEditingController(),
                               'maturity': TextEditingController(),
@@ -737,7 +811,7 @@ class _LivePremiumState extends State<_LivePremium> {
     timer?.cancel();
     final request=++revision;
     message='試算中…';
-    timer=Timer(const Duration(milliseconds:220),() async {
+    timer=Timer(const Duration(milliseconds:80),() async {
       String next;
       try {
         next=await widget.calculate();
