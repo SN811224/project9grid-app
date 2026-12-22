@@ -598,31 +598,44 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
           slivers:[SliverPadding(padding:const EdgeInsets.fromLTRB(20,16,20,0),
             sliver:SliverList.list(
           children: [
-            Wrap(runSpacing:4,
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
                 children: filters.map((filter) {
-                  final palette=GiftPalette.byName[filter];
-                  final selected=selectedFilter==filter;
+                  final palette = GiftPalette.byName[filter];
+                  final selected = selectedFilter == filter;
+                  final icon = palette?.icon ??
+                      (tierMode ? Icons.family_restroom_rounded : Icons.apps_rounded);
+                  final ink = palette == null
+                      ? const Color(0xFF174C56)
+                      : (selected ? palette.onAccent : palette.ink);
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text(filter=='送禮進度'?(tierMode?'全部家庭':'全部'):filter),
+                      label: Text(
+                        filter == '送禮進度' ? (tierMode ? '全部家庭' : '全部') : filter,
+                        maxLines: 1,
+                        softWrap: false,
+                      ),
                       selected: selected,
-                      avatar:palette==null?null:Icon(selected?Icons.check_rounded:palette.icon,
-                        size:18,color:selected?palette.onAccent:palette.ink),
-                      showCheckmark:palette==null?null:false,
-                      backgroundColor:palette?.surface,
-                      selectedColor:palette?.accent,
-                      side:palette==null?null:BorderSide(color:palette.edge,width:selected?2:1),
-                      labelStyle:palette==null?null:TextStyle(fontWeight:FontWeight.w800,
-                        color:selected?palette.onAccent:palette.ink),
-                      onSelected: (_) {
-                        setState(() {
-                          selectedFilter = filter;
-                        });
-                      },
+                      showCheckmark: false,
+                      avatar: SizedBox.square(
+                        dimension: 18,
+                        child: Icon(selected ? Icons.check_rounded : icon,
+                            size: 18, color: ink),
+                      ),
+                      backgroundColor: palette?.surface ?? Colors.white,
+                      selectedColor: palette?.accent ?? const Color(0xFFCCEEE8),
+                      side: BorderSide(
+                        color: palette?.edge ?? (selected ? const Color(0xFF21867D) : const Color(0xFFD7E4EB)),
+                        width: 1,
+                      ),
+                      labelStyle: TextStyle(fontWeight: FontWeight.w800, color: ink),
+                      onSelected: (_) => setState(() => selectedFilter = filter),
                     ),
                   );
                 }).toList(),
+              ),
             ),
             const SizedBox(height: 18),
             if (loading)
