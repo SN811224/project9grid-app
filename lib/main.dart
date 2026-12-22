@@ -544,11 +544,48 @@ class _DashboardPageState extends State<DashboardPage>
           ])),
       ));
     return Scaffold(
-      appBar: AppBar(title: const Text('客戶名單總表',style: TextStyle(fontWeight: FontWeight.w800)),
+      appBar: AppBar(
+        toolbarHeight: 76,
+        titleSpacing: 12,
+        title: ValueListenableBuilder<int>(
+          valueListenable: Preferences.revision,
+          builder: (context, _, child) {
+            final values = Preferences.profile;
+            return Row(mainAxisSize: MainAxisSize.min, children: [
+              const Flexible(flex: 3, child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('客戶名單總表', style: TextStyle(
+                  fontSize: 20, fontWeight: FontWeight.w800)),
+              )),
+              const SizedBox(width: 10),
+              Container(width: 1, height: 44, color: const Color(0x40367985)),
+              const SizedBox(width: 10),
+              Flexible(flex: 2, child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Column(mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (int i = 0; i < values.length; i++)
+                      SizedBox(height: 20, child: FittedBox(
+                        alignment: Alignment.centerLeft,
+                        fit: BoxFit.scaleDown,
+                        child: Text(values[i].isEmpty ? Preferences.profileLabels[i] : values[i],
+                          maxLines: 1, softWrap: false,
+                          semanticsLabel: values[i].isEmpty ? Preferences.profileLabels[i]
+                              : '${Preferences.profileLabels[i]} ${values[i]}',
+                          style: TextStyle(fontSize: 13, height: 1.25,
+                            color: i == 0 ? navy : const Color(0xFF406278),
+                            fontWeight: i == 0 ? FontWeight.w700 : FontWeight.w500)),
+                      )),
+                  ]),
+              )),
+            ]);
+          },
+        ),
         actions: [
           IconButton(tooltip:'設定',icon:const Icon(Icons.settings_outlined),onPressed:() async {
             final saved=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>const SettingsPage()));
-            if(saved==true && context.mounted)snack(context,'燈號與送禮級距已更新');
+            if(saved==true && context.mounted)snack(context,'設定已儲存');
             if(mounted)load();
           }),
           IconButton(tooltip: '重新整理', onPressed: load,icon: const Icon(Icons.refresh_rounded)),
