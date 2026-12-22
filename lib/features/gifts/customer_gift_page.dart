@@ -241,7 +241,9 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     final palette=GiftPalette.of(family.tierName);
     final diamond = family.tierName == BlackDiamond.name;
 
-    return tierCard(palette, diamond,
+    return tierCard(
+      palette,
+      diamond,
       CheckboxListTile(
         side: diamond ? const BorderSide(color: BlackDiamond.champagne, width: 2) : null,
         activeColor: diamond ? BlackDiamond.champagne : palette.accent,
@@ -531,7 +533,9 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     final diamond = family.tierName == BlackDiamond.name;
     return InkWell(
         onTap: () => openFamilyEditor(family: family),
-        child: tierCard(palette, diamond,
+        child: tierCard(
+          palette,
+          diamond,
           Padding(
             padding: const EdgeInsets.all(18),
             child: Column(
