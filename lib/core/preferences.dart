@@ -11,6 +11,14 @@ const ocean = LinearGradient(colors: [ink,Color(0xFF135C70)],end:Alignment.botto
 const tierNames = ['銀級','金級','白金級','黑鑽級'];
 
 class Preferences {
+  static const profileLabels = ['姓名', '員工編號', '登入字號'];
+  static const profileKey = 'grid_header_profile_v1';
+  static List<String> get profile {
+    final raw = Supabase.instance.client.auth.currentUser?.userMetadata?[profileKey];
+    return List.generate(profileLabels.length, (i) =>
+      raw is List && i < raw.length && raw[i] is String ? raw[i].toString().trim() : '');
+  }
+
   static const defaults = [30,40,15,25,15,25,50000,100000,200000,1000000,2000000,3000000];
   static final revision = ValueNotifier<int>(0);
   static Object? _source;
@@ -107,11 +115,13 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState()=>_SettingsPageState();
 }
 class _SettingsPageState extends State<SettingsPage> {
+  late final profileFields = Preferences.profile
+      .map((value) => TextEditingController(text: value)).toList();
   late final controls = Preferences.values.map((x)=>TextEditingController(text:'$x')).toList();
   bool busy=false;
   String? error;
   @override
-  void dispose(){for(final c in controls){c.dispose();}super.dispose();}
+  void dispose(){for(final c in [...controls, ...profileFields]){c.dispose();}super.dispose();}
   int read(int i)=>int.tryParse(controls[i].text.replaceAll(',','').trim())??-1;
   Future<void> save() async {
     if(busy)return;
@@ -124,7 +134,10 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     setState((){busy=true;error=null;});
     try {
-      await Supabase.instance.client.auth.updateUser(UserAttributes(data:{'grid_preferences_v1':v}));
+      await Supabase.instance.client.auth.updateUser(UserAttributes(data:{
+        'grid_preferences_v1': v,
+        Preferences.profileKey: profileFields.map((c) => c.text.trim()).toList(),
+      }));
       Preferences.revision.value++;
       if(mounted) Navigator.pop(context,true);
     }catch(_){
@@ -146,6 +159,24 @@ class _SettingsPageState extends State<SettingsPage> {
       if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
       SizedBox(width:double.infinity,child:FilledButton(onPressed:busy?null:save,child:Text(busy?'儲存中…':'儲存設定')))]))),
     body:AbsorbPointer(absorbing:busy,child:ListView(padding:const EdgeInsets.all(16),children:[
+      group('首頁個人資料', Column(children: [
+        for (var i = 0; i < profileFields.length; i++) ...[
+          if (i > 0) const SizedBox(height: 14),
+          TextField(
+            controller: profileFields[i],
+            autocorrect: false,
+            enableSuggestions: i == 0,
+            textInputAction: i == profileFields.length - 1
+                ? TextInputAction.done : TextInputAction.next,
+            decoration: InputDecoration(
+              labelText: Preferences.profileLabels[i],
+              isDense: true,
+              prefixIcon: Icon(const [Icons.person_outline, Icons.badge_outlined,
+                Icons.assignment_ind_outlined][i], color: teal),
+            ),
+          ),
+        ],
+      ])),
       Card(child:ListTile(leading:const Icon(Icons.event_available,color:teal),title:const Text('提醒與 iPhone 同步',style:TextStyle(fontWeight:FontWeight.w800)),subtitle:const Text('提前天數、行事曆訂閱、提醒事項捷徑'),trailing:const Icon(Icons.chevron_right),
         onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const WorkSettings())))),
       const SizedBox(height:12),
