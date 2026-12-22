@@ -218,16 +218,34 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     ]));
   }
 
+  Widget tierCard(GiftPalette palette, bool diamond, Widget child) {
+    return Card(
+      shape: palette.border,
+      color: diamond ? BlackDiamond.charcoal : palette.tint,
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: diamond ? Clip.antiAlias : null,
+      child: diamond
+          ? Ink(
+              decoration: const BoxDecoration(gradient: BlackDiamond.surface),
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(color: BlackDiamond.text),
+                child: child,
+              ),
+            )
+          : child,
+    );
+  }
+
   Widget deliveryCard(FamilyGiftSummary family) {
     final isDelivered = delivered(family.familyId);
     final palette=GiftPalette.of(family.tierName);
+    final diamond = family.tierName == BlackDiamond.name;
 
-    return Card(
-      shape:palette.border, color:palette.tint,
-      margin: const EdgeInsets.only(bottom: 12),
-      child: CheckboxListTile(
-        activeColor:palette.accent,
-        checkColor:palette.onAccent,
+    return tierCard(palette, diamond,
+      CheckboxListTile(
+        side: diamond ? const BorderSide(color: BlackDiamond.champagne, width: 2) : null,
+        activeColor: diamond ? BlackDiamond.champagne : palette.accent,
+        checkColor: diamond ? BlackDiamond.charcoal : palette.onAccent,
         value: isDelivered,
         onChanged: resetting||pending.contains(family.familyId)?null:(value) {
           if (value == null) return;
@@ -244,6 +262,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
               child: Text(
                 family.familyName+(family.pendingRate?' · 費率待確認':''),
                 style: TextStyle(
+                  color: diamond ? BlackDiamond.champagne : null,
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
                   decoration: isDelivered ? TextDecoration.lineThrough : null,
@@ -257,6 +276,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
           padding: const EdgeInsets.only(top: 6),
           child: Text(
             '主要收禮人：${family.primaryRecipient}｜本次送禮：${family.giftQuantity} 份',
+            style: diamond ? const TextStyle(color: BlackDiamond.text) : null,
           ),
         ),
       ),
@@ -508,12 +528,11 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
 
   Widget familyCard(FamilyGiftSummary family) {
     final palette=GiftPalette.of(family.tierName);
+    final diamond = family.tierName == BlackDiamond.name;
     return InkWell(
         onTap: () => openFamilyEditor(family: family),
-        child: Card(
-          shape:palette.border, color:palette.tint,
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Padding(
+        child: tierCard(palette, diamond,
+          Padding(
             padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -523,7 +542,8 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                     Expanded(
                       child: Text(
                         family.familyName+(family.pendingRate?' · 費率待確認':''),
-                        style: const TextStyle(
+                        style: TextStyle(
+                          color: diamond ? BlackDiamond.champagne : null,
                           fontSize: 19,
                           fontWeight: FontWeight.w900,
                         ),
