@@ -781,6 +781,28 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
     }
   }
 
+  Widget _customerAction(IconData icon, String label, VoidCallback onPressed) {
+    return Expanded(
+      child: SizedBox(
+        height: 48,
+        child: FilledButton(
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+          ),
+          onPressed: onPressed,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 18),
+              const SizedBox(width: 6),
+              Text(label, maxLines: 1, softWrap: false),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> copyToRecruitment() async {
     final c = detailCustomer;
     try {
@@ -865,29 +887,25 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
             ),
             Row(
               children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () async {
-                      final before=Repo.changes;
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => CustomerPoliciesPage(customer: c),
-                        ),
-                      );
-                      if(mounted && before!=Repo.changes)await load();
-                    },
-                    icon: const Icon(Icons.description_outlined),
-                    label: Text('保單管理（${policies.length}）'),
-                  ),
+                _customerAction(
+                  Icons.description_outlined,
+                  '保單管理（${policies.length}）',
+                  () async {
+                    final before=Repo.changes;
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CustomerPoliciesPage(customer: c),
+                      ),
+                    );
+                    if(mounted && before!=Repo.changes)await load();
+                  },
                 ),
                 const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: copyToRecruitment,
-                    icon: const Icon(Icons.group_add_outlined),
-                    label: const Text('成交轉增員'),
-                  ),
+                _customerAction(
+                  Icons.group_add_outlined,
+                  '成交轉增員',
+                  copyToRecruitment,
                 ),
               ],
             ),
