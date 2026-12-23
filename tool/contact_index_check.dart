@@ -67,10 +67,18 @@ void main() {
   );
   final closed = ContactIndex(0), recruit = ContactIndex(2);
   check(
-    closed.search(data, {}, limits, '', now: today).first == data.first,
-    'newest customer',
+    closed.search(data, {}, limits, '', now: today).first == data.last,
+    'oldest follow-up first within the same band',
   );
   check(closed.note(data.first) == '2 天前成交', 'do not invent a contact');
+  final listByLight = closed.search(data, {
+    '1': DateTime(2026, 11, 17),
+    '2': DateTime(2026, 11, 18),
+    '3': DateTime(2026, 11, 7),
+    '4': DateTime(2026, 11, 8),
+  }, limits, '', now: today);
+  check(listByLight.map(closed.light).join() == '0112', '41, 40, 31 and 30 days');
+  check(listByLight.map((r) => r['name']).join() == 'CDAB', 'light then oldest contact');
   check(
     recruit.search(data, {}, limits, '', now: today).first == data.last,
     'oldest recruit',

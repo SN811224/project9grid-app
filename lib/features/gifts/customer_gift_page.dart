@@ -20,6 +20,7 @@ class CustomerGiftPage extends StatefulWidget {
 class _CustomerGiftPageState extends State<CustomerGiftPage> {
   final GiftRepository repo = GiftRepository();
 
+  bool get tierMode => widget.initialTier != '送禮進度';
   late String selectedFilter = widget.initialTier;
   String query='';
   bool pendingOnly=false;
@@ -196,8 +197,9 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
   }
 
   Widget progressSummary() {
-    final total = families.length;
-    final done = deliveredCount;
+    final scope = families.where((f)=>selectedFilter=='送禮進度'||f.tierName==selectedFilter);
+    final total = scope.length;
+    final done = scope.where((f)=>delivered(f.familyId)).length;
     final remaining = total - done;
     final progress = total == 0 ? 0.0 : done / total;
 
@@ -207,24 +209,45 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
       LinearProgressIndicator(value:progress,minHeight:6,color:const Color(0xFF82E6D0),backgroundColor:Colors.white24),
       const SizedBox(height:12),
       for(final tier in tierNames.reversed)
-        Padding(padding:const EdgeInsets.symmetric(vertical:4),child:OverflowBar(
+        if(selectedFilter=='送禮進度'||selectedFilter==tier)
+        InkWell(onTap:()=>setState(()=>selectedFilter=tier),child:Padding(padding:const EdgeInsets.symmetric(vertical:4),child:OverflowBar(
           alignment:MainAxisAlignment.spaceBetween,spacing:8,overflowSpacing:4,children:[
           GiftBadge(tier),
           Text('已送 ${families.where((f)=>f.tierName==tier && delivered(f.familyId)).length} / ${families.where((f)=>f.tierName==tier).length} 戶'),
-        ]))
+        ])))
     ]));
+  }
+
+  Widget tierCard(GiftPalette palette, bool diamond, Widget child) {
+    return Card(
+      shape: palette.border,
+      color: diamond ? BlackDiamond.charcoal : palette.tint,
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: diamond ? Clip.antiAlias : null,
+      child: diamond
+          ? Ink(
+              decoration: const BoxDecoration(gradient: BlackDiamond.surface),
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(color: BlackDiamond.text),
+                child: child,
+              ),
+            )
+          : child,
+    );
   }
 
   Widget deliveryCard(FamilyGiftSummary family) {
     final isDelivered = delivered(family.familyId);
     final palette=GiftPalette.of(family.tierName);
+    final diamond = family.tierName == BlackDiamond.name;
 
-    return Card(
-      shape:palette.border, color:palette.tint,
-      margin: const EdgeInsets.only(bottom: 12),
-      child: CheckboxListTile(
-        activeColor:palette.accent,
-        checkColor:palette.onAccent,
+    return tierCard(
+      palette,
+      diamond,
+      CheckboxListTile(
+        side: diamond ? const BorderSide(color: BlackDiamond.champagne, width: 2) : null,
+        activeColor: diamond ? BlackDiamond.champagne : palette.accent,
+        checkColor: diamond ? BlackDiamond.charcoal : palette.onAccent,
         value: isDelivered,
         onChanged: resetting||pending.contains(family.familyId)?null:(value) {
           if (value == null) return;
@@ -241,6 +264,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
               child: Text(
                 family.familyName+(family.pendingRate?' · 費率待確認':''),
                 style: TextStyle(
+                  color: diamond ? BlackDiamond.champagne : null,
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
                   decoration: isDelivered ? TextDecoration.lineThrough : null,
@@ -254,6 +278,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
           padding: const EdgeInsets.only(top: 6),
           child: Text(
             '主要收禮人：${family.primaryRecipient}｜本次送禮：${family.giftQuantity} 份',
+            style: diamond ? const TextStyle(color: BlackDiamond.text) : null,
           ),
         ),
       ),
@@ -505,12 +530,13 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
 
   Widget familyCard(FamilyGiftSummary family) {
     final palette=GiftPalette.of(family.tierName);
+    final diamond = family.tierName == BlackDiamond.name;
     return InkWell(
         onTap: () => openFamilyEditor(family: family),
-        child: Card(
-          shape:palette.border, color:palette.tint,
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Padding(
+        child: tierCard(
+          palette,
+          diamond,
+          Padding(
             padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -520,7 +546,8 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                     Expanded(
                       child: Text(
                         family.familyName+(family.pendingRate?' · 費率待確認':''),
-                        style: const TextStyle(
+                        style: TextStyle(
+                          color: diamond ? BlackDiamond.champagne : null,
                           fontSize: 19,
                           fontWeight: FontWeight.w900,
                         ),
@@ -560,9 +587,9 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
     return Scaffold(
       appBar: AppBar(
         centerTitle: true,
-        title: const Text(
-          '客戶送禮',
-          style: TextStyle(
+        title: Text(
+          tierMode?'家庭級距':'客戶送禮',
+          style: const TextStyle(
             fontWeight: FontWeight.w800,
           ),
         ),
@@ -572,13 +599,13 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
             icon: const Icon(Icons.refresh),
             onPressed: load,
           ),
-          if (selectedFilter != '送禮進度')
+          if (tierMode)
             IconButton(
               tooltip: '新增家庭',
               icon: const Icon(Icons.add),
               onPressed: pending.isNotEmpty||resetting||loading?null:() => openFamilyEditor(),
             ),
-          if (selectedFilter == '送禮進度')
+          if (!tierMode && selectedFilter == '送禮進度')
             TextButton.icon(
               onPressed: resetting||pending.isNotEmpty?null:resetProgress,
               icon: const Icon(Icons.restart_alt_rounded),
@@ -599,26 +626,36 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: filters.map((filter) {
-                  final palette=GiftPalette.byName[filter];
-                  final selected=selectedFilter==filter;
+                  final palette = GiftPalette.byName[filter];
+                  final selected = selectedFilter == filter;
+                  final icon = palette?.icon ??
+                      (tierMode ? Icons.family_restroom_rounded : Icons.apps_rounded);
+                  final ink = palette == null
+                      ? const Color(0xFF174C56)
+                      : (selected ? palette.onAccent : palette.ink);
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text(filter),
+                      label: Text(
+                        filter == '送禮進度' ? (tierMode ? '全部家庭' : '全部') : filter,
+                        maxLines: 1,
+                        softWrap: false,
+                      ),
                       selected: selected,
-                      avatar:palette==null?null:Icon(selected?Icons.check_rounded:palette.icon,
-                        size:18,color:selected?palette.onAccent:palette.ink),
-                      showCheckmark:palette==null?null:false,
-                      backgroundColor:palette?.surface,
-                      selectedColor:palette?.accent,
-                      side:palette==null?null:BorderSide(color:palette.edge,width:selected?2:1),
-                      labelStyle:palette==null?null:TextStyle(fontWeight:FontWeight.w800,
-                        color:selected?palette.onAccent:palette.ink),
-                      onSelected: (_) {
-                        setState(() {
-                          selectedFilter = filter;
-                        });
-                      },
+                      showCheckmark: false,
+                      avatar: SizedBox.square(
+                        dimension: 18,
+                        child: Icon(selected ? Icons.check_rounded : icon,
+                            size: 18, color: ink),
+                      ),
+                      backgroundColor: palette?.surface ?? Colors.white,
+                      selectedColor: palette?.accent ?? const Color(0xFFCCEEE8),
+                      side: BorderSide(
+                        color: palette?.edge ?? (selected ? const Color(0xFF21867D) : const Color(0xFFD7E4EB)),
+                        width: 1,
+                      ),
+                      labelStyle: TextStyle(fontWeight: FontWeight.w800, color: ink),
+                      onSelected: (_) => setState(() => selectedFilter = filter),
                     ),
                   );
                 }).toList(),
@@ -640,7 +677,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
                 ),
               )
             else ...[
-              if (selectedFilter == '送禮進度') ...[
+              if (!tierMode) ...[
                 progressSummary(),
                 const SizedBox(height: 16),
               ],
@@ -662,7 +699,7 @@ class _CustomerGiftPageState extends State<CustomerGiftPage> {
             SliverPadding(padding:const EdgeInsets.fromLTRB(20,0,20,40),
               sliver:SliverList.builder(itemCount:visibleFamilies.length,itemBuilder:(_,i){
                 final f=visibleFamilies[i];
-                return KeyedSubtree(key:ValueKey(f.familyId),child:selectedFilter=='送禮進度'?deliveryCard(f):familyCard(f));
+                return KeyedSubtree(key:ValueKey(f.familyId),child:tierMode?familyCard(f):deliveryCard(f));
               })),
           ],
         ),

@@ -120,13 +120,13 @@ class ContactIndex {
         _byRow[r] = entry;
       }
       _entries.sort((a, b) {
-        final closed = b.closed.compareTo(a.closed);
-        if (closed != 0) return closed;
         final priority = b.priority.compareTo(a.priority);
         if (priority != 0) return priority;
         final light = a.light.compareTo(b.light);
         if (light != 0) return light;
-        return a.updated.compareTo(b.updated);
+        final age = a.updated.compareTo(b.updated);
+        if (age != 0) return age;
+        return b.closed.compareTo(a.closed);
       });
       _source = rows;
       _logs = logs;

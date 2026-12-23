@@ -5,6 +5,11 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'lib/features/customers/customers_page.dart'
+      - 'lib/features/policies/policies_page.dart'
+      - 'lib/features/policies/quote_ui.dart'
+      - '.github/workflows/android-apk.yml'
 
 jobs:
   build:

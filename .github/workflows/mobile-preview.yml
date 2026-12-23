@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   apple:
-    name: iPhone and iPad
+    name: Unsigned iOS device build
     runs-on: macos-latest
     timeout-minutes: 35
     steps:
@@ -34,6 +34,20 @@ jobs:
           path: iOS-device-unsigned.zip
           if-no-files-found: error
           retention-days: 14
+  simulator:
+    name: iPhone and iPad simulators
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - run: flutter pub get
       - run: flutter build ios --simulator --debug
       - name: Package Simulator build
         run: ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app iOS-simulator.zip

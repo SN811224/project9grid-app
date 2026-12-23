@@ -80,7 +80,7 @@ class QuoteInput {
     'discount': discount.text.trim(),
     'discountMain': discountMain,
   };
-  Widget panel(StateSetter redraw, String freq) {
+  Widget panel(StateSetter redraw, String freq, {ValueChanged<bool>? onSameChanged}) {
     Widget sex(String label, String v, ValueChanged<String> change) => Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: DropdownButtonFormField<String>(
@@ -112,7 +112,10 @@ class QuoteInput {
           contentPadding: EdgeInsets.zero,
           title: const Text('要保人與被保險人相同'),
           value: same,
-          onChanged: (v) => redraw(() => same = v),
+          onChanged: (v) => redraw(() {
+            same = v;
+            onSameChanged?.call(v);
+          }),
         ),
         if (!same) ...[
           field(ownerName, '要保人'),
@@ -125,23 +128,12 @@ class QuoteInput {
             '主約年繳基準保費（豁免試算用）',
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
           ),
-        field(
-          discount,
-          '保費折讓 %（留空不折讓）',
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('主約也適用折讓'),
-          subtitle: const Text('投資型主約通常留空，請以建議書為準'),
-          value: discountMain,
-          onChanged: (v) => redraw(() => discountMain = v == true),
-        ),
+
       ],
     );
   }
 
-  Widget mode(Map r, StateSetter redraw) {
+  Widget mode(Map r, StateSetter redraw, {int policyJob=0}) {
     final c = itemCode(val(r, 'name'));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -151,32 +143,18 @@ class QuoteInput {
           title: const Text('使用我的費率庫'),
           value: r['book'] == true,
           onChanged: (v) => redraw(() {
+            if(v && jobRated.contains(c) && r['jobFixed']!=true) r['job']=policyJob;
             r['book'] = v;
             r['auto'] = false;
           }),
         ),
         if (r['book'] == true) ...[
           if (c.isEmpty) const Text('請從選單選擇商品'),
-          if (jobRated.contains(c))
-            DropdownButtonFormField<int>(
-              initialValue: r['job'],
-              key: ValueKey(r['job']),
-              decoration: const InputDecoration(labelText: '核定職業類別'),
-              items: [
-                for (int j = 0; j <= 6; j++)
-                  DropdownMenuItem(
-                    value: j,
-                    child: Text(j == 0 ? '請選擇' : '第 $j 類'),
-                  ),
-              ],
-              onChanged: (v) => redraw(() {
-                r['job'] = v ?? 0;
-                r['jobFixed'] = true;
-              }),
-            ),
+          if (jobRated.contains(c) && r['jobFixed']==true && r['job']!=policyJob)
+            Text("沿用本附約核定職業等級　第 ${r['job']} 類"),
           if (waivers.contains(c))
             Text(
-              '${const {"WPD1", "WPTD"}.contains(c) ? "依要保人" : "依被保險人"}計費，依折讓前主約與適用附約加總。',
+              '${const {"WPD1", "WPTD"}.contains(c) ? "依要保人" : "依被保險人"}計費，依主約與適用附約加總。',
             ),
           if (inferred.contains(c))
             const Text(
@@ -186,13 +164,7 @@ class QuoteInput {
           if (['DDAR3', 'DDNR2'].contains(c)) const Text('續期暫依同一張逐歲表估算。'),
           const SizedBox(height: 10),
         ],
-        if (!waivers.contains(c))
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('不計入豁免基礎'),
-            value: r['exclude'] == true,
-            onChanged: (v) => redraw(() => r['exclude'] = v == true),
-          ),
+
       ],
     );
   }
@@ -202,11 +174,9 @@ class QuoteInput {
     String currency,
     String frequency,
     double amount,
-    String effective,
+    String effective, {String mainTerm = ''}
   ) async {
-    if (discount.text.trim().isNotEmpty &&
-        (moneyInput(discount.text) == null || numOf(discount.text) > 100))
-      throw const FormatException('折讓請輸入 0 至 100');
+
     final out = List<Map<String, dynamic>?>.filled(forms.length, null);
     final req = <String>{};
     final lines = <Map<String, dynamic>>[];
@@ -226,7 +196,8 @@ class QuoteInput {
       lines.add({
         'code': code,
         'use': use,
-        'term': val(r, 'paymentTerm'),
+        'term': val(r, 'paymentTerm').isEmpty && termRated.contains(code)
+            ? mainTerm : val(r, 'paymentTerm'),
         'end': end,
         'freq': r['frequency'],
         'job': r['job'],

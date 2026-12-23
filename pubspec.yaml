@@ -1,7 +1,7 @@
 name: project9grid_app
-description: Project 9Grid CRM Final v3
+description: 客戶名單總表行動版
 publish_to: "none"
-version: 7.0.0+700
+version: 7.1.0+701
 
 environment:
   sdk: ">=3.10.0 <4.0.0"
