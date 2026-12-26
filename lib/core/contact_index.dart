@@ -83,9 +83,9 @@ class ContactIndex {
             : days > green
             ? 1
             : 2;
-        // Without a log, prospects and recruits still use age for lights and sorting.
+        // Prospect and recruitment cards use dates only for lights and sorting.
         final action = last != null ? '聯絡' : '成交';
-        final note = last == null && group != 0
+        final note = group != 0
             ? ''
             : days == null
             ? '尚無聯絡紀錄'

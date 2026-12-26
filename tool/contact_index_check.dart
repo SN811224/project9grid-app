@@ -94,12 +94,13 @@ void main() {
     check(result.every((r) => index.note(r).isEmpty), 'hide creation age');
     check(result.map(index.light).join() == '02', 'retain follow-up lights');
     index.search(rows, {'old': today, 'new': logs['1']!}, limits, '', now: today);
-    check(index.note(rows.last) == '今天聯絡', 'keep same-day contact');
-    check(index.note(rows.first) == '15 天前聯絡', 'keep last contact age');
+    check(index.note(rows.last).isEmpty, 'hide same-day contact');
+    check(index.note(rows.first).isEmpty, 'hide earlier contact');
+    check(index.light(rows.last) == 2, 'today still resets the red light');
   }
   check(
     recruit.search(data, logs, limits, 'A', now: today).single == data.first &&
-        recruit.note(data.first) == '15 天前聯絡',
+        recruit.note(data.first).isEmpty && recruit.light(data.first) == 2,
     'log refresh',
   );
 }
