@@ -83,12 +83,11 @@ class ContactIndex {
             : days > green
             ? 1
             : 2;
-        final action = last != null
-            ? '聯絡'
-            : group == 0
-            ? '成交'
-            : '建檔';
-        final note = days == null
+        // Without a log, prospects and recruits still use age for lights and sorting.
+        final action = last != null ? '聯絡' : '成交';
+        final note = last == null && group != 0
+            ? ''
+            : days == null
             ? '尚無聯絡紀錄'
             : days < 0
             ? '請確認日期'

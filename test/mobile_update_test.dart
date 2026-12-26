@@ -8,7 +8,7 @@ import 'package:project9grid_app/core/preferences.dart';
 import 'package:project9grid_app/features/customers/customers_page.dart';
 import 'package:project9grid_app/features/gifts/customer_gift_page.dart';
 import 'package:project9grid_app/features/policies/policies_page.dart';
-import 'package:project9grid_app/main.dart' show ShellPage, appTheme;
+import 'package:project9grid_app/main.dart' show ShellPage, ProspectsPage, RecruitmentPage, appTheme;
 import 'package:project9grid_app/mobile/sync.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -58,6 +58,19 @@ void main() {
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final page in const [ProspectsPage(), RecruitmentPage()]) {
+    testWidgets('${page.runtimeType} keeps phone, source and actual contact dates', (t) async {
+      await show(t, page);
+      expect(find.textContaining('建檔'), findsNothing);
+      expect(find.text('09•• ••• 001\n來源：朋友'), findsOneWidget);
+      expect(find.text('來源：同學'), findsOneWidget);
+      expect(find.text('32 天前聯絡\n來源：前同事'), findsOneWidget);
+      expect(find.textContaining('  ·  '), findsNothing);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('Inline customer editor, equal actions, one fetch and explicit refresh', (t) async {
     await show(t, CustomerDetailPage(customer: fixture.customers.first));

@@ -1,4 +1,4 @@
-// Only imported by tests and the separate simulator snapshot entry point.
+// Only imported by tests and isolated preview entry points.
 // No network fallback, no production endpoint, no persisted session.
 import 'dart:convert';
 
@@ -68,12 +68,37 @@ class PreviewData {
       primaryCustomerId: 'c3', primaryRecipient: '宋語安', giftQuantity: 1),
   ];
 
-  Future<void> start() async {
+  List<Map<String, dynamic>> people(bool recruiting) {
+    final names = recruiting
+        ? ['洪子安', '徐曉柔', '羅宥庭', '何佳文', '莊品睿']
+        : ['周欣語', '林晏辰', '徐允安', '溫心瑜', '黃紹文', '張羽欣',
+           '陳小禾', '簡沛文', '呂尚恩', '李晴安', '劉宇喬', '吳欣和'];
+    return [
+      for (final (i, name) in names.indexed)
+        {
+          'id': '${recruiting ? "r" : "p"}$i', 'name': name,
+          'created_at': daysAgo(i == 0 ? 90 : i == 1 ? 63 : i == 2 ? 42 : (i - 2) * 3),
+          'status': recruiting ? '增員中' : (i < 3 ? '待成交' : '經營中'),
+          if (!recruiting) 'priority': i < 3 ? 5 : 2,
+          if (i == 0) 'phone': '09•• ••• 001',
+          if (i == 0) 'birthday': '1995-01-09',
+          'referred_by_name': i == 0 ? '朋友' : i == 1 ? '同學' : i == 2 ? '前同事' : '自行新增',
+          if (i == 2 && !recruiting) 'engagement_logs': [{'engaged_on': daysAgo(32)}],
+          if (i == 2 && recruiting) 'recruitment_logs': [{'recruited_on': daysAgo(32)}],
+        },
+    ];
+  }
+
+  Future<void> start({Object? Function(http.Request)? preview}) async {
     final api = MockClient((r) async {
+      if (r.url.host != 'example.invalid') throw StateError('Preview only');
+      if (preview != null) {
+        return http.Response.bytes(utf8.encode(jsonEncode(preview(r))), 200,
+            request: r, headers: {'content-type': 'application/json; charset=utf-8'});
+      }
       final table = r.url.pathSegments.last;
       requests.add(r);
-      if (r.url.host != 'example.invalid' ||
-          (r.method != 'GET' && !(r.method == 'POST' && table == 'crm_agenda'))) {
+      if (r.method != 'GET' && !(r.method == 'POST' && table == 'crm_agenda')) {
         throw StateError('Read-only simulator fixture');
       }
       final Object data = switch (table) {
@@ -90,9 +115,8 @@ class PreviewData {
              'customer_id': 'c${i % 6}', 'category': ['朋友', '同事', '家人'][i ~/ 6],
              if (i == 0) 'birthday': birth(1990, now.month, 23)},
         ],
-        'prospects' => [for (int i = 0; i < 12; i++)
-          {'id': 'p$i', 'name': '示範對象$i', 'status': '經營中', 'created_at': daysAgo(i * 4)}],
-        'recruitments' => [for (int i = 0; i < 5; i++) {'id': 'r$i', 'name': '示範增員$i'}],
+        'prospects' => people(false),
+        'recruitments' => people(true),
         _ => [],
       };
       return http.Response.bytes(utf8.encode(jsonEncode(data)), 200,

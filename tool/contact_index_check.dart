@@ -83,7 +83,20 @@ void main() {
     recruit.search(data, {}, limits, '', now: today).first == data.last,
     'oldest recruit',
   );
-  check(recruit.note(data.last) == '10 天前建檔', 'created date fallback');
+  check(recruit.note(data.last).isEmpty, 'hide recruit creation date');
+  for (final group in [1, 2]) {
+    final index = ContactIndex(group);
+    final rows = <ContactRow>[
+      {'id': 'new', 'created_at': '2026-12-18'},
+      {'id': 'old', 'created_at': '2026-10-16'},
+    ];
+    final result = index.search(rows, {}, limits, '', now: today);
+    check(result.every((r) => index.note(r).isEmpty), 'hide creation age');
+    check(result.map(index.light).join() == '02', 'retain follow-up lights');
+    index.search(rows, {'old': today, 'new': logs['1']!}, limits, '', now: today);
+    check(index.note(rows.last) == '今天聯絡', 'keep same-day contact');
+    check(index.note(rows.first) == '15 天前聯絡', 'keep last contact age');
+  }
   check(
     recruit.search(data, logs, limits, 'A', now: today).single == data.first &&
         recruit.note(data.first) == '15 天前聯絡',
