@@ -60,12 +60,14 @@ void main() {
   });
 
   for (final page in const [ProspectsPage(), RecruitmentPage()]) {
-    testWidgets('${page.runtimeType} keeps phone, source and actual contact dates', (t) async {
+    testWidgets('${page.runtimeType} shows phone and source without relative dates', (t) async {
       await show(t, page);
       expect(find.textContaining('建檔'), findsNothing);
       expect(find.text('09•• ••• 001\n來源：朋友'), findsOneWidget);
       expect(find.text('來源：同學'), findsOneWidget);
-      expect(find.text('32 天前聯絡\n來源：前同事'), findsOneWidget);
+      expect(find.text('來源：前同事'), findsOneWidget);
+      expect(find.textContaining('天前聯絡'), findsNothing);
+      expect(find.textContaining('今天聯絡'), findsNothing);
       expect(find.textContaining('  ·  '), findsNothing);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox.shrink());
